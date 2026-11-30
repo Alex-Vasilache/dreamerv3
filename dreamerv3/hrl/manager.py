@@ -11,6 +11,7 @@ and report-time goal proposals (``_propose_goal``).
 import jax
 import jax.numpy as jnp
 import ninjax as nj
+import numpy as np
 
 import embodied.jax.nets as nn
 import embodied.jax.outs as outs
@@ -97,7 +98,19 @@ class ManagerMixin:
     the decoded goal. A ``(..., L, C)`` code is flattened by ``_feat_goal2tensor``."""
     if self.worker_goal_input == 'code':
       return sg(f32(self._running_goal_code(skills)))
-    return goal
+    parts = [goal]
+    if self.mgr_attn_groups:
+      w = self._attn_weights(skills)
+      if w is None:
+        w = jnp.ones(goal.shape[:-1] + (self.mgr_attn_groups,), f32)
+      parts.append(sg(w).astype(goal.dtype))
+    if self.mgr_instr:
+      if isinstance(skills, dict) and 'instr' in skills:
+        c = jax.nn.one_hot(skills['instr'], self.mgr_instr, dtype=goal.dtype)
+      else:
+        c = jnp.zeros(goal.shape[:-1] + (self.mgr_instr,), goal.dtype)
+      parts.append(c)
+    return jnp.concatenate(parts, -1) if len(parts) > 1 else goal
 
   def _mgr_input(self, feat, mgr_skill):
     """Manager-policy input: ``feat2tensor(feat)`` plus optional pre-edit conditioning.
@@ -123,6 +136,18 @@ class ManagerMixin:
       else:
         code = sg(self._running_goal_code(mgr_skill))          # (..., L, C) previous
       parts.append(code.reshape((*code.shape[:-2], -1)))       # (..., L*C)
+    if self.mgr_goal_hist:
+      # Last ``mgr_goal_hist`` issued goal codes, most recent first (the goal in
+      # force is slot 0); all-zero slots = no goal yet. Missing (replay-value
+      # and report paths) = empty history.
+      hist = mgr_skill.get('goal_hist') if isinstance(mgr_skill, dict) else None
+      lead = parts[0].shape[:-1]
+      if hist is None:
+        hist = jnp.zeros(
+            (*lead, self.mgr_goal_hist,
+             *(int(x) for x in self.skill_shape)), f32)
+      hist = sg(f32(hist))
+      parts.append(hist.reshape((*lead, -1)).astype(parts[0].dtype))
     return jnp.concatenate(parts, -1)
 
   def _emit_manager(
@@ -217,7 +242,7 @@ class ManagerMixin:
         of the manager's entropy by acting as a best-of-K likelihood filter.
     """
     feat0 = jax.tree.map(lambda x: x[:, 0], repfeat)
-    if self.mgr_cond_goalcode:
+    if self._mgr_cond:
       seed_code = self._encode_goal_code(self.feat2deter(feat0), 1)
       tensor = self._mgr_input(feat0, {'goal_code': seed_code})
     else:
@@ -241,7 +266,25 @@ class ManagerMixin:
   def _advance_mgr_skill(self, mgr_skill, emit, update, base_code=None):
     """Switch in the freshly emitted manager skill (Director window switch)."""
     del base_code  # accepted for call-site symmetry; plain goals have no running Z
-    return skill_switch(update, emit, mgr_skill)
+    return self._switch_with_hist(update, emit, mgr_skill)
+
+  def _switch_with_hist(self, update, emit, mgr_skill):
+    """``skill_switch`` plus the manager goal history (``mgr_goal_hist``).
+
+    ``goal_hist`` (B, N, L, C) holds the last N issued goal codes, slot 0 = the
+    goal in force. It is not part of ``emit``, so it is kept out of the switch
+    tree-map; on a switch the freshly issued code is pushed to the front."""
+    hist = mgr_skill.get('goal_hist') if isinstance(mgr_skill, dict) else None
+    if hist is None:
+      return skill_switch(update, emit, mgr_skill)
+    base = {k: v for k, v in mgr_skill.items() if k != 'goal_hist'}
+    out = skill_switch(update, emit, base)
+    new = f32(self._running_goal_code(out))
+    pushed = jnp.concatenate([new[:, None], hist[:, :-1]], 1)
+    u = jnp.asarray(update)
+    u = u.reshape(u.shape + (1,) * (pushed.ndim - u.ndim))
+    out['goal_hist'] = jnp.where(u, pushed, hist)
+    return out
 
   def _duration_steps(self, skill):
     """Map the held duration class index to a step count ``p`` in [min, max].
@@ -274,6 +317,10 @@ class ManagerMixin:
     # ``_advance_mgr_skill`` overwrite it.
     prev_code = self._running_goal_code(mgr_skill)
     mgr_skill = {k: v for k, v in mgr_skill.items() if k not in strip}
+    if 'goal_hist' in mgr_skill:
+      r = reset.reshape(reset.shape + (1,) * (mgr_skill['goal_hist'].ndim - 1))
+      mgr_skill['goal_hist'] = jnp.where(
+          r, jnp.zeros_like(mgr_skill['goal_hist']), mgr_skill['goal_hist'])
     K = max(1, int(self.manager_sample_freq))
     mgr_step = jnp.where(reset, 0, mgr_step)
     if self.variable_goal_length:
@@ -290,12 +337,12 @@ class ManagerMixin:
     # Optionally condition the manager on the PREVIOUS emitted skill (held in
     # ``mgr_skill`` before the switch) so it can deliberately re-emit blocks;
     # falls back to bare feat when no conditioning is enabled.
-    mgr_inp = (self._mgr_input(feat, mgr_skill) if self.mgr_cond_goalcode
+    mgr_inp = (self._mgr_input(feat, mgr_skill) if self._mgr_cond
                else self.feat2tensor(feat))
     emit = self._emit_manager(
         mgr_inp, 1, prev_mgr_skill=mgr_skill, explore=not deterministic,
         deterministic=deterministic)
-    mgr_skill = skill_switch(update, emit, mgr_skill)
+    mgr_skill = self._switch_with_hist(update, emit, mgr_skill)
     # Hold the decoded deter across non-switch steps (Z is already held in carry).
     goal = self._held_goal_deter(
         mgr_skill, update, reset,
@@ -329,6 +376,47 @@ class ManagerMixin:
     refresh = jnp.logical_or(update, reset)
     return mgr_skill, goal, mgr_step, refresh
 
+  def _instr_logq(self, deter_prev, deter, goal, instr):
+    """log q(instr | s_prev, s, goal) of the instruction classifier, (B, T).
+
+    Inputs are stop-gradient'd deters and the decoded goal in force when the
+    action was taken; the classifier never sees actions."""
+    inp = jnp.concatenate(
+        [sg(f32(deter_prev)), sg(f32(deter)), sg(f32(goal))], -1)
+    dist = self.instr_disc(nn.cast(inp), 2)
+    return f32(dist.logp(instr)), dist
+
+  def _instr_bonus(self, deter, goals_prev, skills_prev):
+    """Worker bonus for the transition into t under the instruction in force
+    at t-1, plus the classifier's loss and accuracy on the same tuples."""
+    prev = lambda x: jnp.concatenate([x[:, :1], x[:, :-1]], 1)
+    c = skills_prev['instr']
+    logq, dist = self._instr_logq(prev(deter), deter, goals_prev, c)
+    logn = float(np.log(self.mgr_instr))
+    bonus = self.mgr_instr_coef * jnp.clip(logq + logn, -logn, logn)
+    bonus = bonus.at[:, 0].set(0.0)
+    acc = f32(jnp.argmax(dist.pred() if dist.pred().ndim == c.ndim + 1
+                         else jax.nn.one_hot(dist.pred(), self.mgr_instr), -1) == c)
+    return sg(bonus), -logq[:, 1:], acc[:, 1:]
+
+  def _instr_swap_metric(self, imgfeat, goals, skills, stride=4):
+    """Swap test: same state and goal, every instruction. Mean KL between the
+    worker's action distributions under instruction c and c+1 (0 = the worker
+    ignores the instruction)."""
+    feat = jax.tree.map(lambda x: sg(x[:, ::stride]), imgfeat)
+    goal = sg(goals[:, ::stride])
+    sk = jax.tree.map(lambda x: x[:, ::stride], skills)
+    dists = []
+    for c in range(self.mgr_instr):
+      skc = {**sk, 'instr': jnp.full_like(sk['instr'], c)}
+      inp = self._feat_goal2tensor(feat, self._wkr_goal_in(goal, skc))
+      dists.append(self.pol(inp, 2))
+    kls = []
+    for c in range(self.mgr_instr):
+      a, b = dists[c], dists[(c + 1) % self.mgr_instr]
+      kls.append(sum(f32(a[k].kl(b[k])) for k in a))
+    return {'instr/swap_kl': jnp.stack(kls).mean()}
+
   def _mgr_extr_rew(self, rew, con, without_zeros=False):
     """Manager extrinsic reward: WM reward pooled over ``manager_sample_freq`` steps."""
     return aggregate_mgr_extr_rew(
@@ -343,7 +431,7 @@ class ManagerMixin:
     """Propose a goal vector from ``start`` state (Director ``propose_goal``)."""
     B = feat['deter'].shape[0]
     if impl == 'manager':
-      if self.mgr_cond_goalcode:
+      if self._mgr_cond:
         # Conditioning on: seed the manager's "previous code" channel with the
         # current-state encoding so the input width matches every other
         # manager_pol call site (the lazily-sized first layer is shared).
@@ -376,6 +464,8 @@ class ManagerMixin:
       # Report rollouts hand over a goal VECTOR; re-encode it to the code the
       # worker is trained on.
       goal = sg(f32(self._encode_goal_code(goal, 1)))
+    if self.mgr_attn_groups or self.mgr_instr:
+      goal = self._wkr_goal_in(goal, None)   # uniform weights / no instruction
     return lambda feat: sample(
         self.pol(self._feat_goal2tensor(feat, goal), bdims=1))
 
@@ -390,7 +480,7 @@ class ManagerMixin:
     code = enc['skill'] if isinstance(enc, dict) else enc
     return jnp.argmax(sg(code), -1).astype(i32)
 
-  def _imagine_with_manager(self, starts, H, training):
+  def _imagine_with_manager(self, starts, H, training, hist_seed=None):
     """Imagine with the manager skill resampled at the temporal-abstraction boundary.
 
     Fixed K: resample every ``manager_sample_freq`` steps. Variable goal length:
@@ -406,6 +496,11 @@ class ManagerMixin:
     mgr_skill = {'skill': jnp.zeros((B, *skill_shape), f32)}
     if self._mgr_needs_skill_probs:
       mgr_skill['skill_probs'] = jnp.zeros((B, *skill_shape), f32)
+    if self.mgr_goal_hist:
+      # Real goal history at each start state (from replay); zeros if absent.
+      mgr_skill['goal_hist'] = (
+          f32(hist_seed) if hist_seed is not None else
+          jnp.zeros((B, self.mgr_goal_hist, *skill_shape), f32))
     seed_code = None
     if self.mgr_cond_goalcode:
       # The body's step-0 emit conditions on the initial (zero) skill; return it
@@ -414,6 +509,10 @@ class ManagerMixin:
       seed_code = mgr_skill['skill']
     if self.variable_goal_length:
       mgr_skill['duration'] = jnp.zeros((B,), i32)
+    if self.mgr_attn_groups:
+      mgr_skill['attn'] = jnp.zeros((B, self.mgr_attn_groups), f32)
+    if self.mgr_instr:
+      mgr_skill['instr'] = jnp.zeros((B,), i32)
 
     def body(carry, _):
       dyn_carry, mgr_skill, step_i, remaining = carry
@@ -556,7 +655,7 @@ class ManagerMixin:
     K = max(1, int(self.manager_sample_freq))
     T = repfeat['deter'].shape[1]
     feat0 = jax.tree.map(lambda x: x[:, 0], repfeat)
-    if self.mgr_cond_goalcode:
+    if self._mgr_cond:
       # Seed the manager's "previous code" channel with the start-state encoding
       # so the first manager_pol call has the same input width as the body
       # (which conditions on the held previous skill).

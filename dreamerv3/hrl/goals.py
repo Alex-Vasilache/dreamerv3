@@ -86,6 +86,23 @@ class GoalCodeMixin:
       return self.goal_dec.codebook.lookup(code)
     return code
 
+  def _attn_weights(self, skills):
+    """Soft goal-attention weights ``(..., G)`` (mean 1), or None if off."""
+    G = getattr(self, 'mgr_attn_groups', 0)
+    if not G or not isinstance(skills, dict) or 'attn' not in skills:
+      return None
+    z = f32(skills['attn'])
+    return jax.nn.softmax(self.mgr_attn_temp * z, -1) * G
+
+  def _attn_apply(self, goal, feat, skills):
+    """Scale goal and state by sqrt(w) per group: cosine_max of the results
+    is the weighted match (all w = 1 is the plain match)."""
+    w = self._attn_weights(skills)
+    if w is None:
+      return goal, feat
+    s = jnp.sqrt(goal_mask.expand_groups(sg(w), goal.shape[-1]))
+    return goal * s.astype(goal.dtype), feat * s.astype(feat.dtype)
+
   def _mask_goal(self, goal, code, bdims):
     """Zero the groups the code marks as ignored (no-op without masking)."""
     groups = getattr(self, 'goal_mask_groups', 0)
@@ -117,10 +134,14 @@ class GoalCodeMixin:
     stoch = nn.cast(self.dyn._dist(logit).pred())
     return dict(deter=goal, stoch=stoch, logit=logit)
 
-  def _wkr_goal_reward(self, goals, imgfeat):
-    """Worker goal reward: ``cosine_max`` between ``goal`` and ``deter`` (Director)."""
+  def _wkr_goal_reward(self, goals, imgfeat, skills=None):
+    """Worker goal reward: ``cosine_max`` between ``goal`` and ``deter`` (Director).
+
+    ``skills`` (the goal's manager command) is needed only for soft goal
+    attention, where the match is weighted per group."""
     feat = sg(self.feat2deter(imgfeat))
     goal = sg(goals)
+    goal, feat = self._attn_apply(goal, feat, skills)
     groups = getattr(self, 'goal_mask_groups', 0)
     if groups:
       # Score only the kept groups: ignored groups are zero in the goal, so
@@ -182,7 +203,7 @@ class GoalCodeMixin:
     only when the worker conditions on the code."""
     deter = sg(f32(self.feat2deter(feat)))
     goal = sg(f32(goal))
-    cos = goal_reward_cosine_max(goal, deter)
+    cos = goal_reward_cosine_max(*self._attn_apply(goal, deter, skill))
     mode = getattr(self, 'goal_reach_mode', 'cos')
     if mode == 'mse':
       err = ((goal - deter) ** 2).mean(-1)

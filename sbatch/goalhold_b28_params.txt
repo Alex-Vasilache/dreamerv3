@@ -1,0 +1,10 @@
+director pinpad_six 0 h0928 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch frozen_worker fwsrc_s0
+director pinpad_six 0 h0933 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch fwsrc_s0
+director pinpad_six 1 h0929 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch frozen_worker fwsrc_s1
+director pinpad_six 1 h0934 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch fwsrc_s1
+director pinpad_six 2 h0930 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch frozen_worker fwsrc_s2
+director pinpad_six 2 h0935 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch fwsrc_s2
+director pinpad_six 3 h0931 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch frozen_worker fwsrc_s3
+director pinpad_six 3 h0936 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch fwsrc_s3
+director pinpad_six 4 h0932 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch frozen_worker fwsrc_s4
+director pinpad_six 4 h0937 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch fwsrc_s4

@@ -277,6 +277,7 @@ def imag_loss_mgr(
     trunc_policy='keep',
     mgr_smooth=0.0,
     mgr_smooth_topology='ring',
+    instr_ent=0.0,
 ):
   """Manager actor-critic losses on imagined trajectories.
 
@@ -455,6 +456,10 @@ def imag_loss_mgr(
       inner = _head_inner(head)
       if not hasattr(inner, 'minent') or not hasattr(inner, 'maxent'):
         continue
+      if k == 'attn':
+        continue  # soft goal attention: std is learned within [minstd, maxstd]
+      if k == 'instr':
+        continue  # instruction head: fixed entropy bonus below (``instr_ent``)
       # The duration head is a single scalar categorical -> route it to its own
       # scalar adapter (the per-dim ``mgr_actent`` is shaped for the L skill
       # blocks). Skip it if no duration adapter was provided.
@@ -494,6 +499,8 @@ def imag_loss_mgr(
       mgr_actent_mets[f'mgr_ent_norm_{k}_mean'] = dec_mean(ent_norm)
     if ent_loss_terms:
       mgr_ent_loss_bt = sum(ent_loss_terms)
+    if 'instr' in mgr_ents and instr_ent:
+      mgr_ent_loss_bt = mgr_ent_loss_bt - instr_ent * mgr_ents['instr']
 
   # Rao's quadratic entropy regularizer (``manager_rao``). The entropy adapter
   # above fixes HOW MUCH mass is spread; this fixes HOW FAR APART, along the

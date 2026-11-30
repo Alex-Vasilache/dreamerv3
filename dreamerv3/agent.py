@@ -117,6 +117,27 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     # through the manager-skill carry (see _emit_manager/_mgr_input and every
     # init_policy/_unpack_carry/_imagine_with_manager carry init).
     self._mgr_needs_skill_probs = self.goal_soft_reuse_adapt
+    # Manager goal memory: the last N issued goal codes as extra manager input
+    # (0 = off). Stored in replay (``mgr_hist``) so imagination starts from the
+    # real history. ``_mgr_cond`` = the manager input has any extra channel.
+    self.mgr_goal_hist = int(getattr(config, 'mgr_goal_hist', 0)) if self.use_hrl else 0
+    self._mgr_cond = self.mgr_cond_goalcode or self.mgr_goal_hist > 0
+    # Soft goal attention (2026-11-30): the manager also emits weights over G
+    # contiguous groups of the goal deter (softmax of a Gaussian head); the
+    # worker sees them and is scored by a weighted cosine_max, so the manager
+    # chooses which parts of a goal matter. Uniform weights = plain Director.
+    self.mgr_attn_groups = int(getattr(config, 'mgr_attn_groups', 0)) if self.use_hrl else 0
+    self.mgr_attn_temp = float(getattr(config, 'mgr_attn_temp', 2.0))
+    self.mgr_attn_ent_cost = float(getattr(config, 'mgr_attn_ent_cost', 0.0))
+    # Instruction channel (2026-11-30): with each goal the manager also picks
+    # one of N instructions; the worker sees it, and a classifier
+    # q(c | s_t, s_t+1, goal) learns to guess it from the worker's transitions.
+    # The worker gets instr_coef * clip(log q + log N) per step -- a DIAYN-style
+    # bonus that pays it to make the instruction visible in its behaviour. No
+    # task reward reaches the worker. 0 = off.
+    self.mgr_instr = int(getattr(config, 'mgr_instr', 0)) if self.use_hrl else 0
+    self.mgr_instr_coef = float(getattr(config, 'mgr_instr_coef', 0.1))
+    self.mgr_instr_ent = float(getattr(config, 'mgr_instr_ent', 3e-3))
 
     self.skill_shape = config.skill_shape
     skill_shape_t = tuple(int(x) for x in self.skill_shape)
@@ -341,9 +362,29 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
             'skill': self.goal_code_space,
             'duration': elements.Space(np.int32, (), 0, self.n_duration_classes)}
         mgr_out = {'skill': skill_out, 'duration': 'categorical'}
+        if self.mgr_attn_groups:
+          assert int(self.goal_shape[0]) % self.mgr_attn_groups == 0
+          assert self.worker_goal_input == 'decoded'
+          assert not getattr(self, 'goal_mask_groups', 0)
+          mgr_space['attn'] = elements.Space(
+              np.float32, (self.mgr_attn_groups,), -1.0, 1.0)
+          mgr_out['attn'] = 'bounded_normal'
+          mgr_cfg['minstd'] = float(getattr(config, 'mgr_attn_minstd', 0.1))
+          mgr_cfg['maxstd'] = float(getattr(config, 'mgr_attn_maxstd', 1.0))
+        if self.mgr_instr:
+          assert self.worker_goal_input == 'decoded'
+          mgr_space['instr'] = elements.Space(np.int32, (), 0, self.mgr_instr)
+          mgr_out['instr'] = 'categorical'
+          D = int(self.goal_shape[0])
+          self.instr_disc = embodied.jax.MLPHead(
+              elements.Space(np.int32, (), 0, self.mgr_instr), 'categorical',
+              layers=2, units=512, act='silu', norm='rms',
+              winit='trunc_normal_in', outscale=1.0, name='instr_disc')
         self.manager_pol = embodied.jax.MLPHead(
             mgr_space, mgr_out, **mgr_cfg, name='manager_pol')
       else:
+        assert not self.mgr_attn_groups, 'mgr_attn_groups needs variable_goal_length'
+        assert not self.mgr_instr, 'mgr_instr needs variable_goal_length'
         if self.goal_ae_impl == 'vq' and bool(_vqcfg(config, 'mgr_ring', False)):
           # Ring-aware manager: logits are distances to the (stop-gradiented)
           # goal codebook, so REINFORCE credit generalizes to ring neighbours.
@@ -815,6 +856,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       goal_modules = [self.goal_enc, self.goal_dec]
       if self.goal_mask_groups:
         goal_modules.append(self.goal_mdec)
+      if self.mgr_instr:
+        goal_modules.append(self.instr_disc)
       ac_modules = [
           self.manager_pol, self.pol,
           self.mgr_extr_val, self.mgr_expl_val, self.wkr_goal_val,
@@ -852,7 +895,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
           ('worker', [self.pol, self.wkr_goal_val]),
           ('goal', goal_modules),
           ('manager', mgr_mods),
-          ('model', model_modules)):
+          ('model', [m for m in model_modules if not (
+              getattr(config, 'freeze_model_train_heads', False)
+              and m in (self.rew, self.con))])):
         at = int(getattr(config, f'freeze_{fname}_at', 0))
         if at > 0:
           freeze[fname] = (mods, at)
@@ -874,6 +919,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         scales['mgr_novel_value'] = value_scale
       if self.mgr_surprise:
         scales['mgr_surprise'] = 1.0
+      if self.mgr_instr:
+        scales['instr_disc'] = 1.0
       scales['wkr_goal_value'] = value_scale
       if self.config.repval_loss and 'repval' in scales:
         # ``train`` only emits the replay-value losses when ``repval_loss`` is on, so
@@ -961,6 +1008,13 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     spaces['stepid'] = elements.Space(np.uint8, 20)
     if self.use_hrl and getattr(self, 'goal_replay_real_switch', False):
       spaces['mgr_sw'] = elements.Space(np.float32)
+    if self.use_hrl and getattr(self, 'mgr_goal_hist', 0):
+      # Pre-step goal history as class index + 1 per block (0 = empty slot).
+      spaces['mgr_hist'] = elements.Space(
+          np.uint8, (self.mgr_goal_hist, int(self.skill_shape[0])))
+    if self.use_hrl and getattr(self, 'mgr_instr', 0):
+      spaces['mgr_instr'] = elements.Space(np.int32)
+      spaces['mgr_goalidx'] = elements.Space(np.uint8, (int(self.skill_shape[0]),))
     if self.config.replay_context:
       spaces.update(elements.tree.flatdict(dict(
           enc=self.enc.entry_space,
@@ -987,6 +1041,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       # since ``update`` is always True on the very first (reset) decision,
       # discarding this placeholder value.
       mgr_skill['skill_probs'] = jnp.zeros((batch_size, *skill_shape), f32)
+    if self.mgr_goal_hist:
+      mgr_skill['goal_hist'] = jnp.zeros(
+          (batch_size, self.mgr_goal_hist, *skill_shape), f32)
     # Sticky mask of blocks CHANGED vs the previous goal (implicit sparsity), for
     # the mask_viz overlay; updated on each manager switch, held between. The
     # manager can reproduce a block's previous class (baseline, or steered there by
@@ -995,6 +1052,10 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     mgr_skill['last_change_mask'] = jnp.zeros((batch_size, skill_shape[0]), f32)
     if self.variable_goal_length:
       mgr_skill['duration'] = jnp.zeros((batch_size,), i32)
+    if self.mgr_attn_groups:
+      mgr_skill['attn'] = jnp.zeros((batch_size, self.mgr_attn_groups), f32)
+    if self.mgr_instr:
+      mgr_skill['instr'] = jnp.zeros((batch_size,), i32)
     # Decoded worker goal (deter); refreshed on manager switch / episode reset and
     # held constant between switches so rollout does not chase a moving decode.
     mgr_skill['goal_deter'] = jnp.zeros((batch_size, int(self.goal_shape[0])), f32)
@@ -1028,9 +1089,15 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     mgr_skill = {'skill': jnp.zeros((B, *skill_shape), f32)}
     if self._mgr_needs_skill_probs:
       mgr_skill['skill_probs'] = jnp.zeros((B, *skill_shape), f32)
+    if self.mgr_goal_hist:
+      mgr_skill['goal_hist'] = jnp.zeros((B, self.mgr_goal_hist, *skill_shape), f32)
     mgr_skill['last_change_mask'] = jnp.zeros((B, skill_shape[0]), f32)
     if self.variable_goal_length:
       mgr_skill['duration'] = jnp.zeros((B,), i32)
+    if self.mgr_attn_groups:
+      mgr_skill['attn'] = jnp.zeros((B, self.mgr_attn_groups), f32)
+    if self.mgr_instr:
+      mgr_skill['instr'] = jnp.zeros((B,), i32)
     mgr_skill['goal_deter'] = jnp.zeros((B, int(self.goal_shape[0])), f32)
     mgr_skill.update(self._goal_img_cache(B))
     mgr_step = jnp.zeros((B,), i32)
@@ -1120,12 +1187,19 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       # while the entropy/Rao diagnostics are properties of the distribution.
       mgr_diag_probs = None
       if bool(getattr(self.config, 'policy_mgr_diag', False)):
-        mgr_diag_inp = (self._mgr_input(feat, mgr_skill) if self.mgr_cond_goalcode
+        mgr_diag_inp = (self._mgr_input(feat, mgr_skill) if self._mgr_cond
                         else self.feat2tensor(feat))
         mgr_diag_out = mgr_as_dict(self.manager_pol(mgr_diag_inp, 1))
         mgr_diag_probs = jax.nn.softmax(
             f32(_head_inner(mgr_diag_out['skill']).dist.logits), -1)  # (B, L, C)
       greedy = (mode == 'eval') and bool(getattr(self.config, 'eval_greedy', False))
+      pre_hist = None
+      if self.mgr_goal_hist:
+        # History the decision at this step conditions on (cleared on reset,
+        # as in ``_manager_skill_step``), stored for imagination seeds.
+        h = mgr_skill['goal_hist']
+        h = jnp.where(reset.reshape(reset.shape + (1,) * (h.ndim - 1)), 0.0, h)
+        pre_hist = ((jnp.argmax(h, -1) + 1) * (h.sum(-1) > 0.5)).astype(jnp.uint8)
       mgr_skill, goal, mgr_step, goal_refresh = self._manager_skill_step(
           feat, mgr_skill, mgr_step, reset, deterministic=greedy)
       # Countdown for THIS step from the post-step counter: var-K decrements
@@ -1172,6 +1246,14 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     if self.use_hrl and self.goal_replay_real_switch:
       # Stored in replay (no log/ prefix): 1 where the manager decided.
       out['mgr_sw'] = f32(goal_refresh)
+    if self.use_hrl and self.mgr_goal_hist:
+      out['mgr_hist'] = pre_hist
+    if self.use_hrl and self.mgr_instr:
+      # Instruction and goal code in force at this step (real-data check of
+      # the instruction classifier, ``instr/acc_real``).
+      out['mgr_instr'] = mgr_skill['instr'].astype(jnp.int32)
+      out['mgr_goalidx'] = jnp.argmax(
+          self._running_goal_code(mgr_skill), -1).astype(jnp.uint8)
     if self.use_hrl and self.variable_goal_length:
       # Real hold length in the environment: episode mean of this flag is the
       # switch rate, its inverse the mean hold (``episode/log/hold_switch/avg``).
@@ -1271,6 +1353,11 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       # Rides along in ``obs`` (popped first thing in ``loss``): a value
       # stashed on ``self`` would leak across the gradient transform.
       obs = {**obs, 'mgr_sw': data['mgr_sw'][:, self.config.replay_context:]}
+    if 'mgr_hist' in data:
+      obs = {**obs, 'mgr_hist': data['mgr_hist'][:, self.config.replay_context:]}
+    for key in ('mgr_instr', 'mgr_goalidx'):
+      if key in data:
+        obs = {**obs, key: data[key][:, self.config.replay_context:]}
     enc, dyn, dec, prevact, mgr_skill, mgr_step = self._unpack_carry(carry)
     metrics, ((enc, dyn, dec), entries, outs, mets) = self.opt(
         self.loss, (enc, dyn, dec), obs, prevact, training=True, has_aux=True)
@@ -1748,6 +1835,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     enc_carry, dyn_carry, dec_carry = carry
     obs = dict(obs)
     real_sw = obs.pop('mgr_sw', None)   # real switch flags (see ``train``)
+    real_hist = obs.pop('mgr_hist', None)   # real goal history (``mgr_goal_hist``)
+    real_instr = obs.pop('mgr_instr', None)
+    real_goalidx = obs.pop('mgr_goalidx', None)
     reset = obs['is_first']
     B, T = reset.shape
     losses = {}
@@ -1782,6 +1872,18 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
           enc_carry, dec_carry, enc_entries, dec_entries, B, T, training)
 
     self._goal_autoencoder_loss(repfeat, losses, metrics, B, T, training)
+    if self.mgr_instr and real_instr is not None:
+      # Classifier accuracy on REAL transitions (t -> t+1, instruction and goal
+      # in force at t, episode boundaries excluded). Metric only.
+      C = int(self.skill_shape[-1])
+      rgoal = sg(self.goal_dec(jax.nn.one_hot(
+          i32(real_goalidx[:, :-1]), C, dtype=f32), 2).pred())
+      rdeter = sg(self.feat2deter(repfeat))
+      _, rdist = self._instr_logq(
+          rdeter[:, :-1], rdeter[:, 1:], rgoal, real_instr[:, :-1])
+      ok = f32(rdist.pred() == real_instr[:, :-1])
+      valid = f32(~obs['is_first'][:, 1:])
+      metrics['instr/acc_real'] = (ok * valid).sum() / jnp.maximum(valid.sum(), 1.0)
 
     shapes_bt = {k: v.shape for k, v in losses.items()}
     assert all(x == (B, T) for x in shapes_bt.values()), ((B, T), shapes_bt)
@@ -1794,8 +1896,14 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     K_repl = K_imag
     H = self.config.imag_length  # imagined steps after the start state (H+1 states).
     starts = self.dyn.starts(dyn_entries, dyn_carry, K_imag)
+    hist_seed = None
+    if self.mgr_goal_hist and real_hist is not None:
+      C = int(self.skill_shape[-1])
+      idx = i32(real_hist[:, -K_imag:]).reshape(
+          (B * K_imag, self.mgr_goal_hist, -1))
+      hist_seed = jax.nn.one_hot(idx - 1, C, dtype=f32)   # index 0 -> zeros
     imgfeat, imgprevact, img_skills, mgr_seed_code, switch_mask, img_countdowns = (
-        self._imagine_with_manager(starts, H, training))
+        self._imagine_with_manager(starts, H, training, hist_seed=hist_seed))
     metrics.update({f'imag_ucb/{k}': v
                     for k, v in getattr(self, '_imag_ucb_metrics', {}).items()})
     # Prefix replay states to imagined chain so AC sees grounded first step.
@@ -1880,6 +1988,13 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         post_probs = mgr_skills['skill_probs']                     # (M, H+1, L, C)
         seed_probs = jnp.zeros_like(post_probs[:, 0])
         pre_probs = jnp.concatenate([seed_probs[:, None], post_probs[:, :-1]], 1)
+    if self.mgr_goal_hist:
+      # Same pre-edit shift as ``pre_code``: the decision at step t saw the
+      # history carried INTO t (step 0 = the replayed real history).
+      post_hist = mgr_skills['goal_hist']                       # (M, H+1, N, L, C)
+      seed_hist = (hist_seed if hist_seed is not None
+                   else jnp.zeros_like(post_hist[:, 0]))
+      pre_hist = jnp.concatenate([seed_hist[:, None], post_hist[:, :-1]], 1)
     rew_step = sg(self.rew(inp, 2).pred())
     expl_step = sg(self._mgr_expl_reward(imgfeat))
     # Queried on imagined states, but never USED to update the memory -- see
@@ -1944,12 +2059,17 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         _, mgr_novel_rew, _, _ = variable_block_director_tensors(
             rew_step, jnp.minimum(con * self.mgr_con_scale, 1.0), novel_step, switch_mask, n_mgr,
             agg_mode=self.mgr_reward_agg)
-      if self.mgr_cond_goalcode:
-        preedit_eff = {'goal_code': downsample_at_switch_mask(
-            {'goal_code': pre_code}, switch_mask)['goal_code']}
+      if self._mgr_cond:
+        preedit_eff = {}
+        if self.mgr_cond_goalcode:
+          preedit_eff['goal_code'] = downsample_at_switch_mask(
+              {'goal_code': pre_code}, switch_mask)['goal_code']
         if self.goal_soft_reuse_adapt:
           preedit_eff['skill_probs'] = downsample_at_switch_mask(
               {'skill_probs': pre_probs}, switch_mask)['skill_probs']
+        if self.mgr_goal_hist:
+          preedit_eff['goal_hist'] = downsample_at_switch_mask(
+              {'goal_hist': pre_hist}, switch_mask)['goal_hist']
         mgr_pol_inp = self._mgr_input(imgfeat_eff, preedit_eff)
       else:
         preedit_eff = None
@@ -1957,6 +2077,18 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       if self.goal_switch_cost:
         # HiTS-style per-decision cost: subtract a fixed cost at each switch step.
         mgr_extr_rew = mgr_extr_rew - self.goal_switch_cost * mgr_switch
+      if self.mgr_attn_groups:
+        # Normalized entropy of the chosen weights per decision (1 = uniform).
+        p_att = self._attn_weights(mgr_skills_eff) / self.mgr_attn_groups
+        h_att = -(p_att * jnp.log(p_att + 1e-8)).sum(-1) / jnp.log(
+            float(self.mgr_attn_groups))
+        if self.mgr_attn_ent_cost:
+          mgr_extr_rew = mgr_extr_rew - self.mgr_attn_ent_cost * h_att * mgr_switch
+        wsw = jnp.maximum(mgr_switch.sum(), 1.0)
+        metrics['goal/attn_ent'] = (h_att * mgr_switch).sum() / wsw
+        metrics['goal/attn_max'] = (p_att.max(-1) * mgr_switch).sum() / wsw
+        for g in range(self.mgr_attn_groups):
+          metrics[f'goal/attn_w{g}'] = (p_att[..., g] * mgr_switch).sum() / wsw
       # Per-decision duration distribution (switch-weighted over decision steps)
       # and realized switch rate. Logging the spread/extremes, not just the mean,
       # surfaces whether the duration head collapses to a delta or stays varied.
@@ -2002,11 +2134,15 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       # Reconstruct PRE-edit code at full resolution then downsample (downsample-
       # then-shift would be off by a full K), so the goalcode channel is never the
       # code the manager just produced (leakage).
-      if self.mgr_cond_goalcode:
-        preedit_eff = {'goal_code': pre_code[:, ::self.manager_sample_freq]}
+      if self._mgr_cond:
+        preedit_eff = {}
+        if self.mgr_cond_goalcode:
+          preedit_eff['goal_code'] = pre_code[:, ::self.manager_sample_freq]
+          assert preedit_eff['goal_code'].shape[1] == imgfeat_eff['deter'].shape[1]
         if self.goal_soft_reuse_adapt:
           preedit_eff['skill_probs'] = pre_probs[:, ::self.manager_sample_freq]
-        assert preedit_eff['goal_code'].shape[1] == imgfeat_eff['deter'].shape[1]
+        if self.mgr_goal_hist:
+          preedit_eff['goal_hist'] = pre_hist[:, ::self.manager_sample_freq]
         mgr_pol_inp = self._mgr_input(imgfeat_eff, preedit_eff)
       else:
         preedit_eff = None
@@ -2083,6 +2219,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         mgr_novel_retnorm=self.mgr_novel_retnorm if self.mgr_novel else None,
         mgr_novel_valnorm=self.mgr_novel_valnorm if self.mgr_novel else None,
         mgr_actent_adapter=self.mgr_actent if self.manager_actent_adapt else None,
+        instr_ent=self.mgr_instr_ent,
         mgr_actent_perdim=self.manager_actent_perdim,
         mgr_rao_adapter=self.mgr_rao,
         mgr_rao_perdim=self.manager_rao_perdim,
@@ -2186,6 +2323,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         0 if self.goal_smdp else self.goal_duration_fixed,
         self.manager_sample_freq, H)
     if K_split:
+      assert not (self.mgr_attn_groups or self.mgr_instr), (
+          'goal attention / instructions need the dense worker path')
       # Reshape the rollout into overlapping windows of length K+1. Each window uses
       # the goal decoded at its *start* state for all K+1 steps (incl. the shared
       # boundary), so the worker reward, value, and lambda-return bootstrap stay
@@ -2235,7 +2374,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       feat_goal = self._feat_goal2tensor(
           imgfeat, self._wkr_goal_in(goals, mgr_skills),
           countdown=self._countdown_norm(img_countdowns))
-      wkr_goal_rew = self._wkr_goal_reward(goals, imgfeat)
+      wkr_goal_rew = self._wkr_goal_reward(goals, imgfeat, mgr_skills)
       kwargs_wkr.update(
           skill_window=(switch_mask if self.variable_goal_length else K))
       if self.goal_smdp:
@@ -2249,7 +2388,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         prev = lambda x: jnp.concatenate([x[:, :1], x[:, :-1]], 1)
         goals_prev = prev(goals)
         skills_prev = jax.tree.map(prev, mgr_skills)
-        wkr_goal_rew = self._wkr_goal_reward(goals_prev, imgfeat)
+        wkr_goal_rew = self._wkr_goal_reward(goals_prev, imgfeat, skills_prev)
         if self.goal_shaped:
           wkr_goal_rew = self._wkr_shaped_reward(goals, imgfeat)
           kwargs_wkr.update(boot_zero=f32(switch_mask).at[:, 0].set(0.0))
@@ -2268,6 +2407,22 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         kwargs_wkr.update(
             boot_value=self.wkr_goal_val(feat_goal_prev, 2),
             boot_slowvalue=self.wkr_goal_slowval(feat_goal_prev, 2))
+      if self.mgr_instr:
+        prev = lambda x: jnp.concatenate([x[:, :1], x[:, :-1]], 1)
+        bonus, disc_nll, disc_acc = self._instr_bonus(
+            sg(self.feat2deter(imgfeat)), prev(goals),
+            jax.tree.map(prev, mgr_skills))
+        wkr_goal_rew = wkr_goal_rew + bonus
+        losses['instr_disc'] = disc_nll.mean(1).reshape((B, K_imag))
+        metrics['instr/acc_imag'] = disc_acc.mean()
+        metrics['instr/bonus'] = bonus[:, 1:].mean()
+        sw_i = f32(switch_mask)
+        hist_i = (jax.nn.one_hot(mgr_skills['instr'], self.mgr_instr)
+                  * sw_i[..., None]).sum((0, 1))
+        p_i = hist_i / jnp.maximum(hist_i.sum(), 1.0)
+        metrics['instr/usage_ent'] = -(p_i * jnp.log(p_i + 1e-8)).sum() / np.log(
+            self.mgr_instr)
+        metrics.update(self._instr_swap_metric(imgfeat, goals, mgr_skills))
       los_wkr, imgloss_wkr_out, mets_wkr = imag_loss_wkr(
           imgact, wkr_goal_rew, con,
           self.pol(feat_goal, 2),
@@ -2415,7 +2570,12 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       feat_goal_wkr = self._feat_goal2tensor(
           feat_wkr, self._wkr_goal_in(repl_goals, repl_skills),
           countdown=self._countdown_norm(repl_cd))
-      repl_wkr_goal_rew = self._wkr_goal_reward(repl_goals, feat_wkr)
+      repl_wkr_goal_rew = self._wkr_goal_reward(repl_goals, feat_wkr, repl_skills)
+      if self.mgr_instr:
+        prev_r = lambda x: jnp.concatenate([x[:, :1], x[:, :-1]], 1)
+        repl_bonus, _, _ = self._instr_bonus(
+            sg(self.feat2deter(feat_wkr)), prev_r(repl_goals),
+            jax.tree.map(prev_r, repl_skills))
       repl_wkr_reset, repl_wkr_boot = None, jnp.broadcast_to(
           boot_goal_wkr[:, -1:], repl_wkr_goal_rew.shape)
       if self.goal_smdp:
@@ -2424,7 +2584,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         # ends at its switch instead of running on into the next goal.
         prev = lambda x: jnp.concatenate([x[:, :1], x[:, :-1]], 1)
         repl_goals_prev = prev(repl_goals)
-        repl_wkr_goal_rew = self._wkr_goal_reward(repl_goals_prev, feat_wkr)
+        repl_wkr_goal_rew = self._wkr_goal_reward(
+            repl_goals_prev, feat_wkr, jax.tree.map(prev, repl_skills))
         feat_goal_prev = self._feat_goal2tensor(
             feat_wkr, self._wkr_goal_in(
                 repl_goals_prev, jax.tree.map(prev, repl_skills)),
@@ -2443,6 +2604,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
               repl_wkr_goal_rew, repl_wkr_reset)
           metrics.update({f'goal/repl_{k}': v for k, v in dl_mets.items()})
           repl_wkr_boot = jnp.where(repl_wkr_reset > 0.5, 0.0, repl_wkr_boot)
+      if self.mgr_instr:
+        repl_wkr_goal_rew = repl_wkr_goal_rew + repl_bonus
 
       # --- 3. Compute Value Losses ---
       # Manager Replay Value Loss (predicts combined return)

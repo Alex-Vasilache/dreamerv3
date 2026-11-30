@@ -286,6 +286,27 @@ defaults:
     # channel built from the PRE-edit running code Z so the manager can see what it is
     # editing / whether the standing goal was already reached. See agent._mgr_input.
     mgr_cond_goalcode: False   # concat flattened pre-edit running code Z (L*C dims); auto-forced True below by goal_soft_reuse_adapt regardless of this default
+    # Manager goal memory (2026-11-30): the last N issued goal codes (slot 0 =
+    # goal in force) as extra manager input; stored in replay as mgr_hist so
+    # imagination starts from the real history. 0 = off.
+    mgr_goal_hist: 0
+    # Soft goal attention (2026-11-30): manager also emits weights over G groups
+    # of the goal deter (softmax(temp * z), z from a bounded-normal head with std
+    # in [minstd, maxstd]); worker sees them, reward and reach use a weighted
+    # cosine_max. ent_cost charges the manager's extrinsic reward per decision
+    # for the weights' normalized entropy (pushes it to focus). 0 = off.
+    mgr_attn_groups: 0
+    mgr_attn_temp: 2.0
+    mgr_attn_minstd: 0.1
+    mgr_attn_maxstd: 1.0
+    mgr_attn_ent_cost: 0.0
+    # Instruction channel (2026-11-30): N instructions per goal; worker bonus
+    # coef * clip(log q(c | s, s', goal) + log N, +-log N) from a classifier on
+    # its transitions; instr_ent = fixed entropy bonus on the manager's
+    # instruction head (it is kept out of the per-block entropy adapter). 0 = off.
+    mgr_instr: 0
+    mgr_instr_coef: 0.1
+    mgr_instr_ent: 0.003
     # Direct (REINFORCE-free) implicit sparsity (2026-07-16, F18 follow-up #2).
     # F18 found impl_sparsity_mode catastrophic because "kept" has no
     # differentiable representation under plain (direct) sampling -- the only
@@ -514,6 +535,9 @@ defaults:
     # model = dyn + enc + dec + rew + con (the world model). Used with
     # freeze_manager_at so a frozen manager also sees frozen input features.
     freeze_model_at: 0
+    # True = freeze_model_at leaves the reward and continue heads training, so a
+    # frozen world model can still learn a reward it has never seen.
+    freeze_model_train_heads: False
     # Optional per-decision cost subtracted from the manager extrinsic reward at each
     # switch step (discourages churning short goals, HiTS-style). 0 = advantage alone
     # shapes the duration.
@@ -2189,6 +2213,50 @@ collapse_freeze_model:
 collapse_freeze_goal:
   run.steps: 1.2e6
   agent.freeze_goal_at: 75000
+
+# Manager-side tests (2026-11-30, h0938-h0967), each layered on done cap 8 +
+# US-SOM: 5-goal manager memory, 8-way instruction channel, soft attention over
+# 8 goal groups. See the agent defaults for each flag.
+mgr_hist5:
+  agent.mgr_goal_hist: 5
+
+mgr_instr8:
+  agent.mgr_instr: 8
+
+mgr_attn8:
+  agent.mgr_attn_groups: 8
+  agent.mgr_attn_ent_cost: 0.02
+  agent.mgr_attn_maxstd: 0.5
+
+# Frozen real worker (2026-11-30, h0928+). Start from the 4M checkpoint of h0875
+# (done cap 8 + US-SOM, pinpad_six seed 0: never scored, worker reaches ~83% of
+# goals) with the manager (policy, critics, normalisers, slow targets, its
+# optimizer state) replaced by a fresh seed-N init. The spliced checkpoints are
+# built offline by tools/make_frozen_worker_ckpt.py (the in-run run.reset_regex
+# path trips ninjax), one per seed, and loaded by fwsrc_sN.
+# Question: given a good fixed worker, does a fresh manager find the six-pad
+# sequence? Arm = recipe + frozen_worker + fwsrc_sN; control = recipe + fwsrc_sN.
+frozen_worker:
+  # opt/step is loaded at ~250k, so at=1 freezes from the first update.
+  agent.freeze_worker_at: 1
+  agent.freeze_goal_at: 1
+  agent.freeze_model_at: 1
+  agent.freeze_model_train_heads: True
+
+fwsrc_s0:
+  run.from_checkpoint: /work/DoyaU/vasilache/work/frozen_worker_src/h0875_mgrfresh_s0
+
+fwsrc_s1:
+  run.from_checkpoint: /work/DoyaU/vasilache/work/frozen_worker_src/h0875_mgrfresh_s1
+
+fwsrc_s2:
+  run.from_checkpoint: /work/DoyaU/vasilache/work/frozen_worker_src/h0875_mgrfresh_s2
+
+fwsrc_s3:
+  run.from_checkpoint: /work/DoyaU/vasilache/work/frozen_worker_src/h0875_mgrfresh_s3
+
+fwsrc_s4:
+  run.from_checkpoint: /work/DoyaU/vasilache/work/frozen_worker_src/h0875_mgrfresh_s4
 
 # Worker sees the manager's goal CODE instead of the decoded goal (reward unchanged).
 # e1054-e1059: 3 seeds + matched control, pinpad_four size6m, 1.2M steps.
