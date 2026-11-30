@@ -18,18 +18,23 @@ PUBNAME = {'pinpad_four': 'Pin Pad Four', 'pinpad_five': 'Pin Pad Five', 'pinpad
            'dmc_cartpole_swingup': 'Cartpole Swingup', 'dmc_cheetah_run': 'Cheetah Run', 'dmc_hopper_hop': 'Hopper Hop'}
 LO, HI = 3.5e6, 4.0e6
 # extra arms from argv, e.g. `usn` (US-SOM without surprise, control tasks only), `d8`, `sur`
-EXTRA = tuple(sys.argv[1:])
-KEYS = ('og', 'dv3', 'us') + EXTRA
-POOL = {a[0]: a for a in SETS['goalsur'] + SETS['ussom']}
+# a leading `only` replaces the default arms instead of adding to them: `only og dv3m usn`
+ONLY = sys.argv[1:2] == ['only']
+EXTRA = tuple(sys.argv[2:] if ONLY else sys.argv[1:])
+KEYS = EXTRA if ONLY else ('og', 'dv3', 'us') + EXTRA
+POOL = {a[0]: a for a in SETS['goalsur'] + SETS['ussom'] + SETS['dv3m']}
 arms = [POOL[k] for k in KEYS]
-TAG = ''.join('_' + k for k in EXTRA)
+TAG = ('_only' if ONLY else '') + ''.join('_' + k for k in EXTRA)
 
 # colour + dash + marker per arm (Okabe-Ito; black / orange / grey / blue stay apart under deuteranopia)
 LOOK = {'og': ('#E69F00', (0, (6, 2, 1.5, 2)), 'o'), 'dv3': ('#7F7F7F', (0, (5, 2.5)), 's'), 'us': ('#0072B2', '-', None), 'usn': ('#D55E00', (0, (2, 1.2)), '^'),
-        'd8': ('#CC79A7', (0, (4, 1.5, 1, 1.5, 1, 1.5)), 'D'), 'sur': ('#56B4E9', '-', 'v')}
+        'd8': ('#CC79A7', (0, (4, 1.5, 1, 1.5, 1, 1.5)), 'D'), 'sur': ('#56B4E9', '-', 'v'),
+        'dv3m': ('#7F7F7F', (0, (5, 2.5)), 's')}
 LABEL = {'og': 'Director (DreamerV3 backbone)', 'dv3': 'DreamerV3', 'us': 'done cap 8 + surprise + US-SOM', 'usn': 'done cap 8 + US-SOM (no surprise)',
-         'd8': 'done cap 8', 'sur': 'done cap 8 + surprise'}
+         'd8': 'done cap 8', 'sur': 'done cap 8 + surprise', 'dv3m': 'DreamerV3 (our lr + horizon)'}
 arms = [(k, LABEL[k], c, p) for k, _, c, p in arms]
+if 'us' not in KEYS and 'usn' in KEYS:   # blue is free: keep the recipe away from OG's orange
+  LOOK['usn'] = ('#0072B2', '-', '^')
 
 
 def paper(task):
@@ -67,7 +72,7 @@ for ax in axes[:, 0]: ax.set_ylabel('episode return', fontsize=15)
 for ax in axes[1]: ax.set_xlabel('env steps (M)', fontsize=15)
 h, l = axes[1, 0].get_legend_handles_labels()   # control tasks carry every arm
 names = ['paper'] + [a[0] for a in arms]
-l = [f'{lab}  ({100 * np.mean(norm[k]):.0f}% of max' + (', control tasks only)' if k == 'usn' else ')') for lab, k in zip(l, names)]
+l = [f'{lab}  ({100 * np.mean(norm[k]):.0f}% of max)' for lab, k in zip(l, names)]
 fig.legend(h, l, loc='lower center', ncol=2, fontsize=14, frameon=False)
 fig.tight_layout(rect=(0, 0.035 + 0.04 * -(-len(h) // 2), 1, 1))
 out = figdir('misc'); fig.savefig(f'{out}/paper_vs_ours{TAG}.png', dpi=200); fig.savefig(f'{out}/paper_vs_ours{TAG}.pdf')
