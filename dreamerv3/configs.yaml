@@ -2224,6 +2224,13 @@ mgr_hist5:
 mgr_instr8:
   agent.mgr_instr: 8
 
+# Instruction channel, weak bonus (12-01): mgr_instr8 with coef 0.02 instead of
+# 0.1. At 0.1 the bonus (~0.17/step) rivalled the goal reward on pin pad six and
+# goal reach fell from 0.73 to ~0.1-0.3 (h0942, h0948 both 0).
+mgr_instr8_c02:
+  agent.mgr_instr: 8
+  agent.mgr_instr_coef: 0.02
+
 mgr_attn8:
   agent.mgr_attn_groups: 8
   agent.mgr_attn_ent_cost: 0.02
