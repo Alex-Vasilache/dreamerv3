@@ -300,6 +300,7 @@ defaults:
     mgr_attn_minstd: 0.1
     mgr_attn_maxstd: 1.0
     mgr_attn_ent_cost: 0.0
+    mgr_attn_reach: True
     # Instruction channel (2026-11-30): N instructions per goal; worker bonus
     # coef * clip(log q(c | s, s', goal) + log N, +-log N) from a classifier on
     # its transitions; instr_ent = fixed entropy bonus on the manager's
@@ -2227,6 +2228,14 @@ mgr_attn8:
   agent.mgr_attn_groups: 8
   agent.mgr_attn_ent_cost: 0.02
   agent.mgr_attn_maxstd: 0.5
+
+# Soft attention, reward only (12-01): as mgr_attn8 but "reached" uses the plain
+# (unweighted) match, as in the recipe; the weights shape only the worker reward.
+mgr_attn8_rw:
+  agent.mgr_attn_groups: 8
+  agent.mgr_attn_ent_cost: 0.02
+  agent.mgr_attn_maxstd: 0.5
+  agent.mgr_attn_reach: False
 
 # Frozen real worker (2026-11-30, h0928+). Start from the 4M checkpoint of h0875
 # (done cap 8 + US-SOM, pinpad_six seed 0: never scored, worker reaches ~83% of

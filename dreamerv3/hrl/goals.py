@@ -203,7 +203,10 @@ class GoalCodeMixin:
     only when the worker conditions on the code."""
     deter = sg(f32(self.feat2deter(feat)))
     goal = sg(f32(goal))
-    cos = goal_reward_cosine_max(*self._attn_apply(goal, deter, skill))
+    if getattr(self, 'mgr_attn_reach', True):
+      cos = goal_reward_cosine_max(*self._attn_apply(goal, deter, skill))
+    else:
+      cos = goal_reward_cosine_max(goal, deter)
     mode = getattr(self, 'goal_reach_mode', 'cos')
     if mode == 'mse':
       err = ((goal - deter) ** 2).mean(-1)

@@ -129,6 +129,11 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     self.mgr_attn_groups = int(getattr(config, 'mgr_attn_groups', 0)) if self.use_hrl else 0
     self.mgr_attn_temp = float(getattr(config, 'mgr_attn_temp', 2.0))
     self.mgr_attn_ent_cost = float(getattr(config, 'mgr_attn_ent_cost', 0.0))
+    # Whether the "reached" test also uses the weighted match. False (12-01):
+    # the reach test stays the recipe's plain match against the plain running
+    # ceiling, and the weights shape only the worker reward (h0940/h0946 had
+    # ~2% reach with the weighted test on pin pad six).
+    self.mgr_attn_reach = bool(getattr(config, 'mgr_attn_reach', True))
     # Instruction channel (2026-11-30): with each goal the manager also picks
     # one of N instructions; the worker sees it, and a classifier
     # q(c | s_t, s_t+1, goal) learns to guess it from the worker's transitions.
