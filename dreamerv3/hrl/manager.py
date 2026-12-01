@@ -148,7 +148,34 @@ class ManagerMixin:
              *(int(x) for x in self.skill_shape)), f32)
       hist = sg(f32(hist))
       parts.append(hist.reshape((*lead, -1)).astype(parts[0].dtype))
+    if self.mgr_abstain:
+      # Current state's goal code; MUST stay the last channel (read back by
+      # ``_emit_manager`` to fill abstained rows).
+      code = self._state_code(feat)
+      parts.append(code.reshape((*code.shape[:-2], -1)).astype(parts[0].dtype))
     return jnp.concatenate(parts, -1)
+
+  def _mgr_skill_shape(self):
+    """Shape of the manager's ``skill`` sample: (L, C), or (L, C+1) with abstain."""
+    shape = tuple(int(x) for x in self.skill_shape)
+    if self.mgr_abstain:
+      return (shape[0], shape[1] + 1)
+    return shape
+
+  def _state_code(self, feat):
+    """One-hot goal code of the current state (encoder argmax), stop-gradient."""
+    deter = sg(self.feat2deter(feat))
+    enc = self.goal_enc(deter, deter.ndim - 1)
+    dist = enc['skill'] if isinstance(enc, dict) else enc
+    C = int(self.skill_shape[-1])
+    return sg(jax.nn.one_hot(jnp.argmax(dist.pred(), -1), C, dtype=f32))
+
+  def _abstain_merge(self, tensor, skill):
+    """Merge an (L, C+1) abstain sample with the state code read off ``tensor``."""
+    L, C = (int(x) for x in self.skill_shape)
+    state = f32(tensor[..., -L * C:]).reshape((*tensor.shape[:-1], L, C))
+    skill = f32(skill)
+    return sg(skill[..., 1:] + skill[..., :1] * state)
 
   def _emit_manager(
       self, tensor, bdims, deterministic=False, prev_mgr_skill=None,
@@ -223,6 +250,8 @@ class ManagerMixin:
           nj.seed(), result['skill'], float(self.mgr_explore_eps), classes)}
     if skill_probs is not None:
       result = {**result, 'skill_probs': skill_probs}
+    if self.mgr_abstain:
+      result = {**result, 'goal_code': self._abstain_merge(tensor, result['skill'])}
     return result
 
   def _ucb_diag(self, repfeat):
@@ -493,7 +522,9 @@ class ManagerMixin:
     skill_shape = tuple(int(x) for x in self.skill_shape)
     imag_ucb = getattr(self, 'mgr_ucb_imag_c', 0.0) > 0.0
     # Start with a dummy skill that will be replaced in first step
-    mgr_skill = {'skill': jnp.zeros((B, *skill_shape), f32)}
+    mgr_skill = {'skill': jnp.zeros((B, *self._mgr_skill_shape()), f32)}
+    if self.mgr_abstain:
+      mgr_skill['goal_code'] = jnp.zeros((B, *skill_shape), f32)
     if self._mgr_needs_skill_probs:
       mgr_skill['skill_probs'] = jnp.zeros((B, *skill_shape), f32)
     if self.mgr_goal_hist:

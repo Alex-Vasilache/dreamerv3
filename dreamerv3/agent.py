@@ -121,7 +121,16 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     # (0 = off). Stored in replay (``mgr_hist``) so imagination starts from the
     # real history. ``_mgr_cond`` = the manager input has any extra channel.
     self.mgr_goal_hist = int(getattr(config, 'mgr_goal_hist', 0)) if self.use_hrl else 0
-    self._mgr_cond = self.mgr_cond_goalcode or self.mgr_goal_hist > 0
+    # Abstain manager (12-01): the manager's skill head gets one extra class per
+    # code row, class 0 = "abstain", which keeps that row of the CURRENT STATE's
+    # goal code (encoder argmax); classes 1..C pick a code entry as usual. The
+    # merged (L, C) code (``goal_code``) is decoded by the normal decoder and the
+    # worker chases the full goal. The manager also sees the current state's
+    # code as input (appended last by ``_mgr_input``; ``_emit_manager`` reads it
+    # back from there, so every call site uses the same code).
+    self.mgr_abstain = self.use_hrl and bool(getattr(config, 'mgr_abstain', False))
+    self._mgr_cond = (self.mgr_cond_goalcode or self.mgr_goal_hist > 0
+                      or self.mgr_abstain)
     # Soft goal attention (2026-11-30): the manager also emits weights over G
     # contiguous groups of the goal deter (softmax of a Gaussian head); the
     # worker sees them and is scored by a weighted cosine_max, so the manager
@@ -366,6 +375,19 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         mgr_space = {
             'skill': self.goal_code_space,
             'duration': elements.Space(np.int32, (), 0, self.n_duration_classes)}
+        if self.mgr_abstain:
+          assert len(skill_shape_t) == 2, skill_shape_t
+          assert self.worker_goal_input == 'decoded'
+          assert not self.mgr_attn_groups and not self.mgr_instr
+          assert not getattr(self, 'goal_mask_groups', 0)
+          assert not self.goal_soft_reuse_adapt
+          assert not float(getattr(config, 'mgr_ucb_c', 0.0))
+          assert not float(getattr(config, 'mgr_ucb_imag_c', 0.0))
+          assert not float(getattr(config, 'mgr_explore_eps', 0.0))
+          assert not float(getattr(config, 'mgr_fromto_c', 0.0))
+          assert not float(_vqcfg(config, 'mgr_smooth', 0.0))
+          mgr_space['skill'] = elements.Space(
+              np.float32, (skill_shape_t[0], skill_shape_t[1] + 1), 0.0, 1.0)
         mgr_out = {'skill': skill_out, 'duration': 'categorical'}
         if self.mgr_attn_groups:
           assert int(self.goal_shape[0]) % self.mgr_attn_groups == 0
@@ -388,6 +410,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         self.manager_pol = embodied.jax.MLPHead(
             mgr_space, mgr_out, **mgr_cfg, name='manager_pol')
       else:
+        assert not self.mgr_abstain, 'mgr_abstain needs variable_goal_length'
         assert not self.mgr_attn_groups, 'mgr_attn_groups needs variable_goal_length'
         assert not self.mgr_instr, 'mgr_instr needs variable_goal_length'
         if self.goal_ae_impl == 'vq' and bool(_vqcfg(config, 'mgr_ring', False)):
@@ -655,6 +678,11 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
           name='wkr_goal_advnorm')
 
       self.mgr_expl_weight = config.mgr_expl_weight
+      # Time-spread exploration reward (12-01): each step's goal-AE error is
+      # replaced by the max over steps t-W..t+W of the same rollout, so the
+      # states just before and after a novel event (e.g. standing on a pad,
+      # not only its edge) count as novel too. 0 = off.
+      self.mgr_expl_window = int(getattr(config, 'mgr_expl_window', 0))
       # Negative = "same as mgr_expl_weight" (the original equal-weight
       # behaviour). Set >= 0 to weight the count bonus independently.
       self.mgr_novel_weight = float(getattr(config, 'mgr_novel_weight', -1.0))
@@ -978,7 +1006,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       # goal_enc's params included in the policy-side param group too.
       groups = ['enc', 'dyn', 'dec', 'pol', 'manager_pol', 'goal_dec']
       if (bool(getattr(self.config, 'policy_struct_diag', False))
-          or float(getattr(self, 'mgr_fromto_c', 0.0)) > 0.0):
+          or float(getattr(self, 'mgr_fromto_c', 0.0)) > 0.0
+          or self.mgr_abstain):
+        # (The abstain manager also reads the current state's code.)
         # From-to counting also encodes the current real state in the policy.
         groups.append('goal_enc')
       if self.goal_reach:
@@ -1038,7 +1068,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     if not self.use_hrl:
       return base
     skill_shape = tuple(int(x) for x in self.skill_shape)
-    mgr_skill = {'skill': jnp.zeros((batch_size, *skill_shape), f32)}
+    mgr_skill = {'skill': jnp.zeros((batch_size, *self._mgr_skill_shape()), f32)}
+    if self.mgr_abstain:
+      mgr_skill['goal_code'] = jnp.zeros((batch_size, *skill_shape), f32)
     if self._mgr_needs_skill_probs:
       # Soft pre-sample distribution behind the current ``skill`` one-hot, for
       # ``_mgr_input``'s next-step conditioning (see ``goal_soft_reuse_adapt``).
@@ -1082,6 +1114,15 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     return self.init_policy(batch_size)
 
 
+  def _expl_window(self, x):
+    """Max of ``x`` (B, T) over a +-``mgr_expl_window`` step window along T."""
+    W = getattr(self, 'mgr_expl_window', 0)
+    if not W:
+      return x
+    T = x.shape[1]
+    pad = jnp.pad(x, ((0, 0), (W, W)), constant_values=-jnp.inf)
+    return jnp.max(jnp.stack([pad[:, i:i + T] for i in range(2 * W + 1)], 0), 0)
+
   def _unpack_carry(self, carry):
     """``(enc, dyn, dec, prevact, mgr_skill, mgr_step)``; tolerate 4-tuples (flat mode)."""
     if len(carry) == 6:
@@ -1091,7 +1132,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     # non-empty carry leaf (dyn/prevact always have a leading batch dim).
     B = jax.tree.leaves((enc, dyn, dec, prevact))[0].shape[0]
     skill_shape = tuple(int(x) for x in self.skill_shape)
-    mgr_skill = {'skill': jnp.zeros((B, *skill_shape), f32)}
+    mgr_skill = {'skill': jnp.zeros((B, *self._mgr_skill_shape()), f32)}
+    if self.mgr_abstain:
+      mgr_skill['goal_code'] = jnp.zeros((B, *skill_shape), f32)
     if self._mgr_needs_skill_probs:
       mgr_skill['skill_probs'] = jnp.zeros((B, *skill_shape), f32)
     if self.mgr_goal_hist:
@@ -2001,7 +2044,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
                    else jnp.zeros_like(post_hist[:, 0]))
       pre_hist = jnp.concatenate([seed_hist[:, None], post_hist[:, :-1]], 1)
     rew_step = sg(self.rew(inp, 2).pred())
-    expl_step = sg(self._mgr_expl_reward(imgfeat))
+    expl_step = sg(self._expl_window(self._mgr_expl_reward(imgfeat)))
     # Queried on imagined states, but never USED to update the memory -- see
     # ``_mgr_novel_update``. sg for the same reason as expl_step: a reward is
     # not a differentiable path into the goal encoder.
@@ -2116,6 +2159,10 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         in_bin = f32((dur > lo) & (dur <= hi))
         metrics[f'goal/mgr_duration_hist_p{lab}'] = (in_bin * sw).sum() / wsum
       metrics['goal/mgr_switch_rate'] = switch_mask.mean()
+      if self.mgr_abstain:
+        # Share of code rows the manager left to the current state, per decision.
+        ab = f32(mgr_skills['skill'][..., 0]).mean(-1)            # (M, H+1)
+        metrics['goal/abstain_frac'] = (ab * sw).sum() / wsum
       if self.goal_smdp:
         # Position 0 is the forced first decision of every rollout; leave it
         # out of the reach share. Hold length is censored by the horizon.
@@ -2471,7 +2518,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         repl_rew_full = self.rew(self.feat2tensor(feat), 2).pred()
       else:
         repl_rew_full = f32(obs['reward'])
-      repl_expl_full = self._mgr_expl_reward(feat)
+      repl_expl_full = self._expl_window(self._mgr_expl_reward(feat))
       if self.mgr_surprise:
         # Real surprise on replay, as the task reward is real there.
         repl_novel_full = sg(self._surp_real)

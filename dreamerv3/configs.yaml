@@ -305,6 +305,8 @@ defaults:
     # coef * clip(log q(c | s, s', goal) + log N, +-log N) from a classifier on
     # its transitions; instr_ent = fixed entropy bonus on the manager's
     # instruction head (it is kept out of the per-block entropy adapter). 0 = off.
+    # Abstain class per goal-code row (keeps the current state's row); see agent.py.
+    mgr_abstain: False
     mgr_instr: 0
     mgr_instr_coef: 0.1
     mgr_instr_ent: 0.003
@@ -564,6 +566,8 @@ defaults:
     worker_report_horizon: 32
     worker_split_traj: True
     mgr_expl_weight: 0.1
+    # Max-pool the exploration reward over +-W steps (0 = off); see agent.py.
+    mgr_expl_window: 0
     # Weight on the count-novelty advantage (agent.mgr_novel). Negative means
     # "same as mgr_expl_weight", which is the original equal-weight behaviour.
     # Set it lower to stop the count bonus from crowding out the
@@ -2220,6 +2224,17 @@ collapse_freeze_goal:
 # 8 goal groups. See the agent defaults for each flag.
 mgr_hist5:
   agent.mgr_goal_hist: 5
+
+# Time-spread exploration reward (12-01): goal-AE error max-pooled over +-4
+# steps, so states around a novel event count as novel, not just the event.
+mgr_expl_win4:
+  agent.mgr_expl_window: 4
+
+# Abstain manager (12-01): 9 choices per code row, choice 0 keeps that row of
+# the current state's code; the merged code is decoded as usual. The manager
+# also sees the current state's code as input.
+mgr_abstain:
+  agent.mgr_abstain: True
 
 mgr_instr8:
   agent.mgr_instr: 8
