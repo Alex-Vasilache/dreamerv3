@@ -30,11 +30,13 @@ TAG = ('_only' if ONLY else '') + ''.join('_' + k for k in EXTRA)
 LOOK = {'og': ('#E69F00', (0, (6, 2, 1.5, 2)), 'o'), 'dv3': ('#7F7F7F', (0, (5, 2.5)), 's'), 'us': ('#0072B2', '-', None), 'usn': ('#D55E00', (0, (2, 1.2)), '^'),
         'd8': ('#CC79A7', (0, (4, 1.5, 1, 1.5, 1, 1.5)), 'D'), 'sur': ('#56B4E9', '-', 'v'),
         'dv3m': ('#7F7F7F', (0, (5, 2.5)), 's')}
-LABEL = {'og': 'Director (DreamerV3 backbone)', 'dv3': 'DreamerV3', 'us': 'done cap 8 + surprise + US-SOM', 'usn': 'done cap 8 + US-SOM (no surprise)',
+LABEL = {'og': 'Director (DreamerV3 backbone)', 'dv3': 'DreamerV3', 'us': 'done cap 8 + surprise + US-SOM', 'usn': 'done cap 8 + US-SOM',
          'd8': 'done cap 8', 'sur': 'done cap 8 + surprise', 'dv3m': 'DreamerV3 (our lr + horizon)'}
 arms = [(k, LABEL[k], c, p) for k, _, c, p in arms]
 if 'us' not in KEYS and 'usn' in KEYS:   # blue is free: keep the recipe away from OG's orange
   LOOK['usn'] = ('#0072B2', '-', '^')
+if 'us' in KEYS and 'usn' in KEYS:   # recipe stays blue (as on the slides); surprise variant green
+  LOOK['usn'] = ('#0072B2', '-', '^'); LOOK['us'] = ('#009E73', (0, (2, 1.2)), 'v')
 
 
 def paper(task):
