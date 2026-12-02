@@ -6,6 +6,8 @@ All of them are plain functions of already-evaluated head outputs, so the Agent
 stays responsible for *which* features each head sees and these stay testable in
 isolation.
 """
+import math
+
 import chex
 import jax
 import jax.numpy as jnp
@@ -442,8 +444,16 @@ def imag_loss_mgr(
     keep_bt = sg(1.0 - f32(trunc_mask)[:, :-1])            # (B, n_mgr-1)
     if trunc_policy == 'drop_duration' and 'duration' in per_head_logp:
       per_head_logp['duration'] = per_head_logp['duration'] * keep_bt
-  mgr_logpi = sum(per_head_logp.values())
   mgr_ents = {k: head_entropy_time(v) for k, v in manager_policy.items()}
+  # Multi-row instruction head (``mgr_instr_rows`` > 1): logits (B, T, R, N).
+  # ``policy_time_slice`` already sums its log-prob and entropy over the R
+  # independent rows; only the ``mgr_rand`` normalization needs R.
+  instr_rows = 1
+  if 'instr' in manager_policy:
+    logits = getattr(_head_inner(manager_policy['instr']), 'logits', None)
+    if logits is not None:
+      instr_rows = math.prod(logits.shape[2:-1])
+  mgr_logpi = sum(per_head_logp.values())
 
   # Director-style adaptive normalized entropy regularizer (per-categorical
   # entropy held near ``manager_actent_target`` of the max via AutoAdapt). When
@@ -715,6 +725,8 @@ def imag_loss_mgr(
     metrics[f'mgr_ent/{k}'] = ent_mean
     if hasattr(manager_policy[k], 'minent'):
       lo, hi = manager_policy[k].minent, manager_policy[k].maxent
+      if k == 'instr':   # per-row bounds; the entropy is summed over rows
+        lo, hi = lo * instr_rows, hi * instr_rows
       metrics[f'mgr_rand/{k}'] = (ent_mean - lo) / (hi - lo)
 
   outs = {}

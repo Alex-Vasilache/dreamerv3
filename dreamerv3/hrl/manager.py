@@ -107,8 +107,11 @@ class ManagerMixin:
     if self.mgr_instr:
       if isinstance(skills, dict) and 'instr' in skills:
         c = jax.nn.one_hot(skills['instr'], self.mgr_instr, dtype=goal.dtype)
+        if self.mgr_instr_rows > 1:   # (..., R, N) -> concatenated R one-hots
+          c = c.reshape(c.shape[:-2] + (self.mgr_instr_rows * self.mgr_instr,))
       else:
-        c = jnp.zeros(goal.shape[:-1] + (self.mgr_instr,), goal.dtype)
+        c = jnp.zeros(goal.shape[:-1] + (
+            self.mgr_instr_rows * self.mgr_instr,), goal.dtype)
       parts.append(c)
     return jnp.concatenate(parts, -1) if len(parts) > 1 else goal
 
@@ -406,7 +409,8 @@ class ManagerMixin:
     return mgr_skill, goal, mgr_step, refresh
 
   def _instr_logq(self, deter_prev, deter, goal, instr):
-    """log q(instr | s_prev, s, goal) of the instruction classifier, (B, T).
+    """log q(instr | s_prev, s, goal) of the instruction classifier, (B, T),
+    or (B, T, R) per row when ``mgr_instr_rows`` > 1 (rows are independent).
 
     Inputs are stop-gradient'd deters and the decoded goal in force when the
     action was taken; the classifier never sees actions."""
@@ -423,21 +427,31 @@ class ManagerMixin:
     logq, dist = self._instr_logq(prev(deter), deter, goals_prev, c)
     logn = float(np.log(self.mgr_instr))
     bonus = self.mgr_instr_coef * jnp.clip(logq + logn, -logn, logn)
-    bonus = bonus.at[:, 0].set(0.0)
     acc = f32(jnp.argmax(dist.pred() if dist.pred().ndim == c.ndim + 1
                          else jax.nn.one_hot(dist.pred(), self.mgr_instr), -1) == c)
+    if self.mgr_instr_rows > 1:
+      # Rows: clip each row, then SUM over rows, so every row pays on the
+      # same scale as the single-row channel (total range R * coef * log N).
+      # The classifier loss is the factorized NLL (sum over rows); accuracy is
+      # the mean over rows.
+      bonus, logq, acc = bonus.sum(-1), logq.sum(-1), acc.mean(-1)
+    bonus = bonus.at[:, 0].set(0.0)
     return sg(bonus), -logq[:, 1:], acc[:, 1:]
 
   def _instr_swap_metric(self, imgfeat, goals, skills, stride=4):
     """Swap test: same state and goal, every instruction. Mean KL between the
     worker's action distributions under instruction c and c+1 (0 = the worker
-    ignores the instruction)."""
+    ignores the instruction). With ``mgr_instr_rows`` > 1 only row 0 is swept;
+    the other rows keep their sampled values."""
     feat = jax.tree.map(lambda x: sg(x[:, ::stride]), imgfeat)
     goal = sg(goals[:, ::stride])
     sk = jax.tree.map(lambda x: x[:, ::stride], skills)
     dists = []
     for c in range(self.mgr_instr):
-      skc = {**sk, 'instr': jnp.full_like(sk['instr'], c)}
+      if self.mgr_instr_rows > 1:
+        skc = {**sk, 'instr': sk['instr'].at[..., 0].set(c)}
+      else:
+        skc = {**sk, 'instr': jnp.full_like(sk['instr'], c)}
       inp = self._feat_goal2tensor(feat, self._wkr_goal_in(goal, skc))
       dists.append(self.pol(inp, 2))
     kls = []
@@ -543,7 +557,7 @@ class ManagerMixin:
     if self.mgr_attn_groups:
       mgr_skill['attn'] = jnp.zeros((B, self.mgr_attn_groups), f32)
     if self.mgr_instr:
-      mgr_skill['instr'] = jnp.zeros((B,), i32)
+      mgr_skill['instr'] = jnp.zeros((B, *self._instr_shape), i32)
 
     def body(carry, _):
       dyn_carry, mgr_skill, step_i, remaining = carry

@@ -152,6 +152,12 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     self.mgr_instr = int(getattr(config, 'mgr_instr', 0)) if self.use_hrl else 0
     self.mgr_instr_coef = float(getattr(config, 'mgr_instr_coef', 0.1))
     self.mgr_instr_ent = float(getattr(config, 'mgr_instr_ent', 3e-3))
+    # Rows (12-02): R independent instruction heads of ``mgr_instr`` classes
+    # each (log2(N^R) bits). R=1 keeps the scalar () action shape of before;
+    # R>1 makes the action, the replay key and the classifier target (R,).
+    self.mgr_instr_rows = max(1, int(getattr(config, 'mgr_instr_rows', 1)))
+    self._instr_shape = () if self.mgr_instr_rows == 1 else (
+        self.mgr_instr_rows,)
 
     self.skill_shape = config.skill_shape
     skill_shape_t = tuple(int(x) for x in self.skill_shape)
@@ -400,11 +406,13 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
           mgr_cfg['maxstd'] = float(getattr(config, 'mgr_attn_maxstd', 1.0))
         if self.mgr_instr:
           assert self.worker_goal_input == 'decoded'
-          mgr_space['instr'] = elements.Space(np.int32, (), 0, self.mgr_instr)
+          mgr_space['instr'] = elements.Space(
+              np.int32, self._instr_shape, 0, self.mgr_instr)
           mgr_out['instr'] = 'categorical'
           D = int(self.goal_shape[0])
           self.instr_disc = embodied.jax.MLPHead(
-              elements.Space(np.int32, (), 0, self.mgr_instr), 'categorical',
+              elements.Space(np.int32, self._instr_shape, 0, self.mgr_instr),
+              'categorical',
               layers=2, units=512, act='silu', norm='rms',
               winit='trunc_normal_in', outscale=1.0, name='instr_disc')
         self.manager_pol = embodied.jax.MLPHead(
@@ -1048,7 +1056,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       spaces['mgr_hist'] = elements.Space(
           np.uint8, (self.mgr_goal_hist, int(self.skill_shape[0])))
     if self.use_hrl and getattr(self, 'mgr_instr', 0):
-      spaces['mgr_instr'] = elements.Space(np.int32)
+      spaces['mgr_instr'] = elements.Space(np.int32, self._instr_shape)
       spaces['mgr_goalidx'] = elements.Space(np.uint8, (int(self.skill_shape[0]),))
     if self.config.replay_context:
       spaces.update(elements.tree.flatdict(dict(
@@ -1092,7 +1100,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     if self.mgr_attn_groups:
       mgr_skill['attn'] = jnp.zeros((batch_size, self.mgr_attn_groups), f32)
     if self.mgr_instr:
-      mgr_skill['instr'] = jnp.zeros((batch_size,), i32)
+      mgr_skill['instr'] = jnp.zeros((batch_size, *self._instr_shape), i32)
     # Decoded worker goal (deter); refreshed on manager switch / episode reset and
     # held constant between switches so rollout does not chase a moving decode.
     mgr_skill['goal_deter'] = jnp.zeros((batch_size, int(self.goal_shape[0])), f32)
@@ -1145,7 +1153,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     if self.mgr_attn_groups:
       mgr_skill['attn'] = jnp.zeros((B, self.mgr_attn_groups), f32)
     if self.mgr_instr:
-      mgr_skill['instr'] = jnp.zeros((B,), i32)
+      mgr_skill['instr'] = jnp.zeros((B, *self._instr_shape), i32)
     mgr_skill['goal_deter'] = jnp.zeros((B, int(self.goal_shape[0])), f32)
     mgr_skill.update(self._goal_img_cache(B))
     mgr_step = jnp.zeros((B,), i32)
@@ -1930,6 +1938,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       _, rdist = self._instr_logq(
           rdeter[:, :-1], rdeter[:, 1:], rgoal, real_instr[:, :-1])
       ok = f32(rdist.pred() == real_instr[:, :-1])
+      if ok.ndim > 2:
+        ok = ok.mean(tuple(range(2, ok.ndim)))   # mean over instruction rows
       valid = f32(~obs['is_first'][:, 1:])
       metrics['instr/acc_real'] = (ok * valid).sum() / jnp.maximum(valid.sum(), 1.0)
 
@@ -2469,8 +2479,10 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         metrics['instr/acc_imag'] = disc_acc.mean()
         metrics['instr/bonus'] = bonus[:, 1:].mean()
         sw_i = f32(switch_mask)
-        hist_i = (jax.nn.one_hot(mgr_skills['instr'], self.mgr_instr)
-                  * sw_i[..., None]).sum((0, 1))
+        # Pooled over instruction rows when mgr_instr_rows > 1.
+        oh_i = jax.nn.one_hot(mgr_skills['instr'], self.mgr_instr)
+        oh_i = oh_i.reshape(oh_i.shape[:2] + (-1, self.mgr_instr))
+        hist_i = (oh_i * sw_i[..., None, None]).sum((0, 1, 2))
         p_i = hist_i / jnp.maximum(hist_i.sum(), 1.0)
         metrics['instr/usage_ent'] = -(p_i * jnp.log(p_i + 1e-8)).sum() / np.log(
             self.mgr_instr)

@@ -308,6 +308,8 @@ defaults:
     # Abstain class per goal-code row (keeps the current state's row); see agent.py.
     mgr_abstain: False
     mgr_instr: 0
+    # Independent instruction rows of mgr_instr classes each (bonus summed over rows).
+    mgr_instr_rows: 1
     mgr_instr_coef: 0.1
     mgr_instr_ent: 0.003
     # Direct (REINFORCE-free) implicit sparsity (2026-07-16, F18 follow-up #2).
@@ -2244,6 +2246,13 @@ mgr_instr8:
 # goal reach fell from 0.73 to ~0.1-0.3 (h0942, h0948 both 0).
 mgr_instr8_c02:
   agent.mgr_instr: 8
+  agent.mgr_instr_coef: 0.02
+
+# 12-02: two rows of 8 = 6 bits, after the single 8-way channel h0973-h0977
+# stayed at 0 on pin pad six with classifier accuracy ~0.16-0.2 vs chance 0.125.
+mgr_instr8x2_c02:
+  agent.mgr_instr: 8
+  agent.mgr_instr_rows: 2
   agent.mgr_instr_coef: 0.02
 
 mgr_attn8:
