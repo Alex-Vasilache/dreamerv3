@@ -204,6 +204,55 @@ class Prioritized:
       return mean
 
 
+class RewardMix:
+  """Uniform replay plus oversampling of sequences that contain a reward.
+
+  With probability ``frac`` a sample is drawn uniformly from the items whose
+  steps include a flagged (rewarding) step, otherwise uniformly from all items
+  (DreamSmooth / TransDreamer-style rare-reward oversampling). Steps are flagged
+  by the replay via ``flag(stepid)`` before the items that contain them are
+  inserted. If no item is flagged yet, sampling is plain uniform. On dense-reward
+  tasks every item is flagged and this reduces to uniform sampling.
+  """
+
+  def __init__(self, frac, seed=0):
+    assert 0 <= frac <= 1, frac
+    self.frac = float(frac)
+    self.all = Uniform(seed)
+    self.hit = Uniform(seed + 1)
+    self.flagged = set()
+    self.rng = np.random.default_rng(seed + 2)
+    self.lock = threading.Lock()
+
+  def flag(self, stepid):
+    if not isinstance(stepid, bytes):
+      stepid = np.asarray(stepid).tobytes()
+    with self.lock:
+      self.flagged.add(stepid)
+
+  def __len__(self):
+    return len(self.all)
+
+  def __call__(self):
+    if len(self.hit) and self.rng.random() < self.frac:
+      return self.hit()
+    return self.all()
+
+  def __setitem__(self, key, stepids):
+    self.all[key] = stepids
+    with self.lock:
+      flagged = self.flagged and any(
+          (x if isinstance(x, bytes) else np.asarray(x).tobytes())
+          in self.flagged for x in stepids)
+    if flagged:
+      self.hit[key] = stepids
+
+  def __delitem__(self, key):
+    del self.all[key]
+    if key in self.hit.indices:
+      del self.hit[key]
+
+
 class Mixture:
 
   def __init__(self, selectors, fractions, seed=0):

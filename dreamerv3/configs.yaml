@@ -65,6 +65,8 @@ defaults:
     priosignal: model
     recexp: 1.0
     chunksize: 1024
+    reward_frac: 0.0
+    reward_thresh: 0.0
 
   run:
     steps: 1e10
@@ -2254,6 +2256,16 @@ mgr_instr8x2_c02:
   agent.mgr_instr: 8
   agent.mgr_instr_rows: 2
   agent.mgr_instr_coef: 0.02
+
+# Rare-reward replay oversampling (12-03, DreamSmooth / TransDreamer recipe):
+# 30% of training sequences are drawn uniformly from those that contain a step
+# with reward > 0, the rest uniformly from all. On pin pad the +10 sequence
+# completion was found once by unsolved seeds (h0878, h0884) but uniform replay
+# over a never-evicting 5M buffer replayed it only ~2-60 times. Dense-reward tasks
+# (DMC) flag every sequence, so this is plain uniform there.
+replay_rew30:
+  replay.reward_frac: 0.3
+  replay.reward_thresh: 0.0
 
 mgr_attn8:
   agent.mgr_attn_groups: 8

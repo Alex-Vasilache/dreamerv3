@@ -362,6 +362,14 @@ def make_replay(config, folder, mode='train'):
         recency=selectors.Recency(recency),
     ), config.replay.fracs)
 
+  reward_frac = float(getattr(config.replay, 'reward_frac', 0.0))
+  if reward_frac > 0 and mode == 'train':
+    # Rare-reward oversampling (12-03): a fraction of samples comes from
+    # sequences that contain a step with reward > reward_thresh.
+    assert config.replay.fracs.uniform == 1, 'reward_frac replaces fracs'
+    kwargs['selector'] = embodied.replay.selectors.RewardMix(reward_frac)
+    kwargs['reward_thresh'] = float(config.replay.reward_thresh)
+
   return embodied.replay.Replay(**kwargs)
 
 

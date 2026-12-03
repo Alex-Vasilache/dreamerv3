@@ -15,14 +15,16 @@ class Replay:
 
   def __init__(
       self, length, capacity=None, directory=None, chunksize=1024,
-      online=False, selector=None, save_wait=False, name='unnamed', seed=0):
+      online=False, selector=None, save_wait=False, name='unnamed', seed=0,
+      reward_thresh=0.0):
 
     self.length = length
     self.capacity = capacity
     self.chunksize = chunksize
     self.name = name
 
-    self.sampler = selector or selectors.Uniform(seed)
+    self.sampler = selector if selector is not None else selectors.Uniform(seed)
+    self.reward_thresh = float(reward_thresh)
 
     self.chunks = {}
     self.refs = {}
@@ -70,6 +72,9 @@ class Replay:
         'updates': m['updates'],
         'replay_ratio': ratio(self.length * m['samples'], m['inserts']),
     }
+    if hasattr(self.sampler, 'hit'):
+      stats['reward_items'] = len(self.sampler.hit)
+      stats['reward_steps'] = len(self.sampler.flagged)
     for key in self.metrics:
       self.metrics[key] = 0
     return stats
@@ -90,6 +95,9 @@ class Replay:
       chunkid, index = self.current[worker]
       step['stepid'] = np.frombuffer(
           bytes(chunkid) + index.to_bytes(4, 'big'), np.uint8)
+      if hasattr(self.sampler, 'flag') and 'reward' in step:
+        if float(step['reward']) > self.reward_thresh:
+          self.sampler.flag(step['stepid'].tobytes())
       stream = self.streams[worker]
       chunk = self.chunks[chunkid]
       assert chunk.length == index, (chunk.length, index)
@@ -356,6 +364,10 @@ class Replay:
             self.refs[chunk.uuid] += delta
             if chunk.succ in self.refs and prev == 0:
               self.refs[chunk.succ] += 1
+            if hasattr(self.sampler, 'flag') and 'reward' in chunk.data:
+              rew = chunk.data['reward'][:chunk.length]
+              for i in np.nonzero(rew > self.reward_thresh)[0]:
+                self.sampler.flag(chunk.data['stepid'][i].tobytes())
             for index in range(prev, target):
               self._insert(chunk.uuid, index)
           self._loaded_items[chunk.uuid] = target
