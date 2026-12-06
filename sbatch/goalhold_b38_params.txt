@@ -1,0 +1,10 @@
+dreamerv3 pinpad_six 0 h1128 pubmatch dv3_lrh steps6m
+dreamerv3 pinpad_six 1 h1129 pubmatch dv3_lrh steps6m
+dreamerv3 pinpad_six 2 h1130 pubmatch dv3_lrh steps6m
+dreamerv3 pinpad_six 3 h1131 pubmatch dv3_lrh steps6m
+dreamerv3 pinpad_six 4 h1132 pubmatch dv3_lrh steps6m
+dreamerv3 pinpad_six 0 h1133 pubmatch dv3_lrh replay_rew30 steps6m
+dreamerv3 pinpad_six 1 h1134 pubmatch dv3_lrh replay_rew30 steps6m
+dreamerv3 pinpad_six 2 h1135 pubmatch dv3_lrh replay_rew30 steps6m
+dreamerv3 pinpad_six 3 h1136 pubmatch dv3_lrh replay_rew30 steps6m
+dreamerv3 pinpad_six 4 h1137 pubmatch dv3_lrh replay_rew30 steps6m
