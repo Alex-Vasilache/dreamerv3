@@ -235,6 +235,14 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     # make on replayed states. The latter are counterfactual: the trajectory
     # was not pursuing those goals, so "reached" rarely fires and holds run to
     # the cap (replay hold 22-29 steps vs 10-11 real at cap 32).
+    # Replay priority from the manager's replay-side TD error (2026-12-07):
+    # |ret_extr - V_extr| + mgr_expl_weight * |ret_expl - V_expl| per manager
+    # decision, spread over the env steps of that decision's hold and written
+    # back to the replay sampler. Before the first task reward only the
+    # exploration term is non-zero (novelty priority); after it, the rewarded
+    # sequence dominates until the critic has fit it. Needs the prioritized
+    # selector (replay.fracs.priority > 0, block ``replay_mgrtd``).
+    self.replay_mgr_td = bool(getattr(config, 'replay_mgr_td', False))
     self.goal_replay_real_switch = bool(
         getattr(config, 'goal_replay_real_switch', False))
     self.goal_smdp = self.goal_reach or (
@@ -1418,6 +1426,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     metrics, ((enc, dyn, dec), entries, outs, mets) = self.opt(
         self.loss, (enc, dyn, dec), obs, prevact, training=True, has_aux=True)
     metrics.update(mets)
+    replay_prio = outs.get('replay_prio') if isinstance(outs, dict) else None
     if self.use_hrl:
       self.mgr_extr_slowval.update()
       self.mgr_expl_slowval.update()
@@ -1433,6 +1442,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       B, T = obs['is_first'].shape
       assert all(x.shape[:2] == (B, T) for x in updates.values()), (
           (B, T), {k: v.shape for k, v in updates.items()})
+      if replay_prio is not None:
+        assert replay_prio.shape == (B, T), (replay_prio.shape, (B, T))
+        updates['priority'] = replay_prio
       outs['replay'] = updates
     carry = self._pack_carry(
         enc, dyn, dec,
@@ -2498,6 +2510,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       boot_goal_full = imgloss_wkr_out['wkr_goal_ret'][:, 0].reshape(B, K_imag)
     metrics.update(mets_wkr)
 
+    replay_prio = None
     # --- Optional replay value loss (tail of real sequence + imag bootstrap) ---
     if self.config.repval_loss:
       # ``hrl_repval_grad`` (default False), not the flat ``repval_grad``: with
@@ -2715,6 +2728,21 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       ret_expl = lambda_return(
           last_down, term_down, repl_mgr_expl_rew, tarval_expl, boot_expl_down, disc, lam)
 
+      if self.replay_mgr_td:
+        assert self.variable_goal_length and self.goal_replay_real_switch, (
+            'replay_mgr_td maps decisions to env steps via the real switch mask')
+        td_dec = sg(jnp.abs(ret_extr - tarval_extr[:, :-1])
+                    + self.mgr_expl_weight * jnp.abs(ret_expl - tarval_expl[:, :-1]))
+        td_dec = td_dec * valid_mgr[:, :-1]
+        # Env step t belongs to decision cumsum(switch)[t] - 1.
+        dec_idx = jnp.clip(jnp.cumsum(f32(repl_switch), 1).astype(jnp.int32) - 1,
+                           0, td_dec.shape[1] - 1)
+        replay_prio = jnp.take_along_axis(td_dec, dec_idx, 1)
+        metrics['replay_prio/mean'] = replay_prio.mean()
+        metrics['replay_prio/max'] = replay_prio.max()
+        metrics['replay_prio/extr_share'] = (
+            jnp.abs(ret_extr - tarval_extr[:, :-1]).sum()
+            / jnp.maximum(td_dec.sum(), 1e-8))
       # Train the critics on RAW returns (``valnorm: none`` -> offset 0, scale 1),
       # matching the imagination critic target and flat-v3 ``repl_loss``. The
       # symexp_twohot head handles the raw return scale internally.
@@ -2786,6 +2814,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     carry = (enc_carry, dyn_carry, dec_carry)
     entries = (enc_entries, dyn_entries, dec_entries)
     aux_outs = {'tokens': tokens, 'repfeat': repfeat, 'losses': losses}
+    if replay_prio is not None:
+      aux_outs['replay_prio'] = replay_prio
     return loss, (carry, entries, aux_outs, metrics)
 
 

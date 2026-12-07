@@ -267,6 +267,10 @@ class Mixture:
     self.fractions = np.array([fractions[key] for key in keys], np.float32)
     self.rng = np.random.default_rng(seed)
 
+  def __len__(self):
+    # Every selector holds the same items; Replay.sample waits on this.
+    return min(len(s) for s in self.selectors)
+
   def __call__(self):
     return self.rng.choice(self.selectors, p=self.fractions)()
 

@@ -839,6 +839,7 @@ defaults:
     # HRL replay value targets: True = reward-head prediction (behaviour before
     # 2026-10-02), False = the real replayed reward, as flat v3 does.
     repval_pred_reward: False
+    replay_mgr_td: False
     report: True
     report_gradnorms: False
     # Subset of HRL goal-proposal modes to render videos for. Director's original
@@ -2263,6 +2264,13 @@ mgr_instr8x2_c02:
 # completion was found once by unsolved seeds (h0878, h0884) but uniform replay
 # over a never-evicting 5M buffer replayed it only ~2-60 times. Dense-reward tasks
 # (DMC) flag every sequence, so this is plain uniform there.
+# Replay priority = manager's replay-side TD error (2026-12-07); see Agent.replay_mgr_td.
+# Half the batch prioritized (exponent 0.8, new steps first), half uniform.
+replay_mgrtd:
+  agent: {replay_mgr_td: True}
+  replay:
+    fracs: {uniform: 0.5, priority: 0.5, recency: 0.0}
+
 replay_rew30:
   replay.reward_frac: 0.3
   replay.reward_thresh: 0.0
