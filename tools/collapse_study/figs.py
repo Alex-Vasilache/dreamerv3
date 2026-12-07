@@ -22,6 +22,7 @@ TOPICS = collections.OrderedDict([
     ('tce', ('TCE before the hash: codebook start, weight schemes, anneal / grow, weekend',
              ['tce', 'weekend', 'fromto', 'somtce', 'pp5_failure', 'published_og_tce'])),
     ('ucb', ('UCB goal-selection exploration', ['ucb'])),
+    ('discovery', ('Pin pad six: finding vs keeping the reward', ['pp6disc'])),
     ('som', ('Goal codebook: SOM, US-SOM, masks, goal spread', ['someven', 'even_train', 'goal_spread', 'mask',
                                                                'now_vs_goal_ae'])),
     ('worker', ('Worker: entropy, v3 settings, goal code input', ['wkr'])),
