@@ -14,12 +14,14 @@ import figs
 
 rows = pickle.load(open(sys.argv[1], 'rb'))
 R = ['/bucket/DoyaU/vasilache/bucket/results/dreamerv3', '/work/DoyaU/vasilache/work']
-OI = dict(black='#000000', blue='#0072B2', orange='#E69F00', purple='#CC79A7', green='#009E73', verm='#D55E00')
+OI = dict(black='#000000', sky='#56B4E9', blue='#0072B2', orange='#E69F00', purple='#CC79A7', green='#009E73', verm='#D55E00')
 
 
 def family(c):
   if c.startswith('dreamerv3'):
     return 'dv3'
+  if 'replay_mgrtd' in c:
+    return 'both' if 'mgr_h800' in c else 'td'
   if 'mgr_h800' in c:
     return 'h800'
   if 'goal_hold' in c:
@@ -30,6 +32,8 @@ def family(c):
 FAM = [('fix', 'HRL fixed 8-step goals\n(mgr horizon ~800)', OI['blue'], 'o'),
        ('var', 'HRL variable goals\n(mgr horizon ~100)', OI['orange'], 's'),
        ('h800', 'HRL variable goals\n(mgr horizon 800)', OI['purple'], 'D'),
+       ('td', 'HRL variable goals\n+ TD replay priority', OI['verm'], 'P'),
+       ('both', 'HRL variable goals\n+ TD priority + horizon 800', OI['sky'], 'X'),
        ('dv3', 'flat\nDreamerV3', OI['black'], '^')]
 
 
@@ -48,7 +52,8 @@ def deut_check(cols):
 
 
 SHORT = {'fix': 'HRL fixed\n8-step goals\nhorizon ~800', 'var': 'HRL variable\ngoals\nhorizon ~100',
-         'h800': 'HRL variable\ngoals\nhorizon 800', 'dv3': 'flat\nDreamerV3'}
+         'h800': 'HRL variable\ngoals\nhorizon 800', 'td': 'HRL variable\ngoals\n+ TD priority',
+         'both': 'TD priority\n+ horizon\n800', 'dv3': 'flat\nDreamerV3'}
 print('deuteranopia min pair distance: %.1f' % deut_check([f[2] for f in FAM]))
 
 
@@ -76,12 +81,12 @@ for r in rows:
   r['fam'] = family(r['cfg'])
   r['cls'] = 'never' if r['nhit'] == 0 else ('solved' if r['cross'] is not None else
                                              ('late' if r['first'] > 3.5e6 else 'lost'))
-  r['hold'] = hold_len(r['run']) if r['fam'] in ('var', 'h800') else None
+  r['hold'] = hold_len(r['run']) if r['fam'] in ('var', 'h800', 'td', 'both') else None
 pickle.dump(rows, open(sys.argv[1], 'wb'))
 
 plt.rcParams.update({'font.size': 13, 'axes.titlesize': 17, 'axes.labelsize': 15, 'xtick.labelsize': 13,
                      'ytick.labelsize': 13, 'legend.fontsize': 14, 'axes.edgecolor': '#444444'})
-fig, ax = plt.subplots(2, 3, figsize=(19, 11))
+fig, ax = plt.subplots(2, 3, figsize=(22, 11.5))
 for a in ax.flat:
   a.grid(color='#d5d5d2', lw=0.7); a.set_axisbelow(True)
 
@@ -98,7 +103,7 @@ for key, lab, c, h in CLS:
     if vi > 0.06:
       a.text(i, bi + vi / 2, f'{vi:.0%}', ha='center', va='center', fontsize=12)
   bottom += v
-a.set_xticks(x); a.set_xticklabels([f'{SHORT[f[0]]}\nn={sum(r["fam"] == f[0] for r in rows)}' for f in FAM], fontsize=11)
+a.set_xticks(x); a.set_xticklabels([f'{SHORT[f[0]]}\nn={sum(r["fam"] == f[0] for r in rows)}' for f in FAM], fontsize=9.5)
 a.set_ylim(0, 1); a.set_ylabel('share of runs')
 a.set_title('(a) Outcome by 4M steps')
 a.legend(loc='upper center', bbox_to_anchor=(0.5, -0.27), ncol=2, frameon=False, fontsize=12)
@@ -114,7 +119,7 @@ for key, lab, c, m in FAM:
   a.plot(t, p, color=c, lw=2.4, marker=m, markevery=10, label=f'{lab.replace(chr(10), " ")}, n={n}')
   a.fill_between(t, cen - hw, cen + hw, color=c, alpha=0.12)
 a.set_xlabel('env steps (M)'); a.set_ylabel('share of runs with a first reward')
-a.set_title('(b) When the sequence is first found'); a.set_ylim(0, 0.8); a.set_xlim(0, 4)
+a.set_title('(b) When the sequence is first found'); a.set_ylim(0, 1); a.set_xlim(0, 4)
 a.legend(loc='upper left', frameon=False, fontsize=10.5, handlelength=3.5)
 
 # (c) every run that found it: first find vs rewarded episodes
@@ -155,7 +160,7 @@ for i, (key, lab, c, m) in enumerate(FAM):
   hw = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
   a.errorbar(i, p, yerr=[[p - (cen - hw)], [cen + hw - p]], fmt=m, color=c, ms=11, capsize=6, lw=2.4)
   a.text(i + 0.12, p, f'{sum(v)}/{n}', va='center', fontsize=12)
-a.set_xticks(range(len(FAM))); a.set_xticklabels([SHORT[f[0]] for f in FAM], fontsize=11); a.set_xlim(-0.5, len(FAM) - 0.3)
+a.set_xticks(range(len(FAM))); a.set_xticklabels([SHORT[f[0]] for f in FAM], fontsize=9.5); a.set_xlim(-0.5, len(FAM) - 0.3)
 a.set_ylim(0, 1); a.set_ylabel('share ever found by 4M')
 a.set_title('(f) Discovery rate, 95% CI')
 

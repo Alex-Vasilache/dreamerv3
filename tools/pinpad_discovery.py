@@ -17,7 +17,7 @@ for r in R:
     a=np.array(a)
     if not len(a) or a[:,0].max()<0.98*H: continue
     a=a[a[:,0]<H]
-    cfg=re.sub(r'^[eh]\d+_pinpad_six_','',b); cfg=re.sub(r'_s\d_j.*','',cfg); sm=re.search(r'_s(\d+)_',b); seed=sm.group(1) if sm else '?'
+    cfg=re.sub(r'^[eh]\d+_pinpad_six_','',b); cfg=re.sub(r'_s\d+_j.*','',cfg); sm=re.search(r'_s(\d+)_',b); seed=sm.group(1) if sm else '?'
     hit=a[a[:,1]>0]; first=hit[0,0] if len(hit) else None
     bins=(a[:,0]//1e5).astype(int); m=np.array([a[bins==i,1].mean() if (bins==i).any() else 0 for i in range(40)])
     cross=next((i/10 for i in range(40) if np.all(m[i:]>=50)),None)
