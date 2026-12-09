@@ -2741,7 +2741,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         metrics['replay_prio/mean'] = replay_prio.mean()
         metrics['replay_prio/max'] = replay_prio.max()
         metrics['replay_prio/extr_share'] = (
-            jnp.abs(ret_extr - tarval_extr[:, :-1]).sum()
+            (sg(jnp.abs(ret_extr - tarval_extr[:, :-1])) * valid_mgr[:, :-1]).sum()
             / jnp.maximum(td_dec.sum(), 1e-8))
       # Train the critics on RAW returns (``valnorm: none`` -> offset 0, scale 1),
       # matching the imagination critic target and flat-v3 ``repl_loss``. The
