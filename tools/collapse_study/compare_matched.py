@@ -289,7 +289,7 @@ def window_mean(a, lo, hi):
 STYLE = {('td', 'og'): ':', ('td', 'dv3'): '--', ('td', 'ctl'): '-.', ('dv3m', 'dv3'): '--', ('dv3m', 'og'): ':', ('h800', 'dv3'): '--', ('h800', 'og'): ':', ('ussom', 'dv3'): '--', ('ussom', 'og'): ':', ('hits', 'dv3'): '--', ('hits', 'og'): ':', ('goalhold', 'dv3'): '--', ('goalsur', 'dv3'): '--', ('goalsur', 'og'): ':', ('goalhold', 'og'): ':', ('wkrstory', 'dv3'): '--', ('wkrstory', 'R'): '-.', ('family', 'og'): ':', ('family', 'V'): '-', ('family', 'even'): '-.', ('family', 'ft'): (0, (8, 3)), ('family', 'hash'): '--', ('family', 'kl10f'): (0, (6, 2, 1, 2, 1, 2)), ('someven', 'V'): '--', ('someven', 'og'): ':', ('ucbkde', 'V'): '--', ('ucbkde', 'og'): ':', ('ucbtab', 'og'): ':', ('fromto', 'og'): ':', ('tceanneal', 'og'): ':', ('tceanneal', 'fta'): '-.', ('tcegrow', 'og'): ':', ('tcegrow', 'ftg'): '-.', ('somtce', 'og'): ':', ('somtce', 'som'): '--', ('somtce', 'fts'): '-.', ('weekend', 'og'): ':', ('weekend', 'hash'): '-.', ('weekend', 'noexpl'): '--', ('hash4e', 'og'): ':', ('hash4e', 'hash'): '--', ('hash4e', 'h4es'): '-.', ('hash16', 'og'): ':', ('hash16', 'even'): '--', ('hash16', 'hash'): '-.', ('weekend', 'hash4'): (0, (5, 1, 1, 1)), ('final4x12', 'og'): ':', ('final4x12', 'hash'): '--', ('final4x12', 'h4es'): '-.', ('tcekl', 'og'): ':', ('tcekl', 'even'): '-.', ('tcekl', 'kl10x4'): (0, (8, 3)), ('tcekl', 'kl10f'): (0, (6, 2, 1, 2, 1, 2)), ('final4x12', 'even'): (0, (1, 1)), ('tcekl', 'hash'): '--', ('tcekl', 'kl1'): '-.'}
 # Colour-blind check per figure (deuteranopia, OKLab x100): OG/US-SOM/TCE and OG/DV3/V
 # min pair 19.7 -> solid lines + markers; 'family' (6 arms, min 11.0) keeps dash patterns.
-MARKERS = {('ogdv3', 'og'): 'o', ('ogdv3', 'dv3'): 's', ('wkrstory', 'og'): 'o', ('wkrstory', 'ent'): 's', ('wkrstory', 'R'): '^', ('wkrstory', 'V'): 'D',
+MARKERS = {('td', 'rec'): 'o', ('td', 'td'): 's', ('ogdv3', 'og'): 'o', ('ogdv3', 'dv3'): 's', ('wkrstory', 'og'): 'o', ('wkrstory', 'ent'): 's', ('wkrstory', 'R'): '^', ('wkrstory', 'V'): 'D',
            ('ogustce_all', 'V'): 'D', ('ogustce_all', 'og'): 'o', ('ogustce_all', 'even'): 's', ('ogustce_all', 'hash'): '^',
            ('ogustce', 'og'): 'o', ('ogustce', 'even'): 's', ('ogustce', 'hash'): '^',
            ('tcecrit', 'og'): 'o', ('tcecrit', 'V'): 'D', ('tcecrit', 'hash'): '^', ('tcecrit', 'crit'): 's',
@@ -365,7 +365,7 @@ def main(which):
     labels.append(f'{label}\n{100 * a:.0f}%' if key == ref else
                   f'{label}\n{100 * a:.0f}% ({100 * (a - b) / b:+.0f}% vs {refname}{ntask})')
   order = [l.index(lab) for _, lab, *_ in arms if lab in l]
-  leg = fig.legend([h[i] for i in order], labels, loc='lower center', ncol=3, fontsize=12.5,
+  leg = fig.legend([h[i] for i in order], labels, loc='lower center', ncol=3, fontsize=14,
                    frameon=False, bbox_to_anchor=(0.5, 0.0), handlelength=3.5)
   # Reserve exactly the legend's height (it grows with the number of arms), then the x label above it.
   fig.set_size_inches(13, 6.6 + 0.5 * -(-len(labels) // 3) * 2)
@@ -373,7 +373,7 @@ def main(which):
   lh = leg.get_window_extent().height / fig.bbox.height
   fig.text(0.5, lh + 0.012, 'environment steps (M)' + (
       '   (shaded: scoring window, ending where the least-advanced live arm is)' if which not in LATE else
-      '   (scores: mean over 3-4M, % of max achievable)'), ha='center', fontsize=14)
+      '   (scores: mean over 3-4M, % of max achievable)'), ha='center', fontsize=15)
   fig.tight_layout(rect=(0, lh + 0.045, 1, 1), h_pad=2.0)
   out = f'{figdir(which)}/{which}_matched'
   fig.savefig(out + '.png', dpi=200, facecolor='white'); fig.savefig(out + '.pdf')
