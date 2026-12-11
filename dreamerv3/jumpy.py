@@ -130,6 +130,12 @@ class JumpyAgent(embodied.jax.Agent):
     self.gdec = embodied.jax.MLPHead(
         elements.Space(np.float32, (self.deter,)), 'mse', **jc.goal_mlp,
         name='gdec')
+    # Director's encdec_kl: adaptive weight holding KL(enc || uniform) near
+    # goal_kl_target nats. A fixed weight against a reconstruction loss
+    # collapses the encoder to uniform codes (h1238, 12-12).
+    self.gkl = embodied.jax.AutoAdapt(
+        shape=(), impl='mult', target=float(jc.goal_kl_target),
+        min=1e-5, max=1.0, init=1.0, name='gkl')
 
     # Manager over goal codes, worker over macro actions.
     self.mgr = embodied.jax.MLPHead(
@@ -470,10 +476,16 @@ class JumpyAgent(embodied.jax.Agent):
     gdist = self.genc(nn.cast(gd), 1)
     gcode = gdist.sample(nj.seed())
     grec = self.goal_decode(gcode)
-    losses['goal_rec'] = ((grec - gd) ** 2).mean(-1).reshape((B, T))
+    # Summed over dims like Director's mse head; /rec is per-dim for logging.
+    losses['goal_rec'] = ((grec - gd) ** 2).sum(-1).reshape((B, T))
     uni = float(np.prod(self.gshape[:-1])) * math.log(self.gshape[-1])
-    losses['goal_kl'] = (uni - gdist.entropy()).reshape((B, T))
-    metrics['goal/rec'] = losses['goal_rec'].mean()
+    gkl = (uni - gdist.entropy()).reshape((B, T))
+    losses['goal_kl'], km = self.gkl(gkl, update=training)
+    metrics['goal/rec'] = losses['goal_rec'].mean() / self.deter
+    metrics['goal/kl'] = km['mean']
+    metrics['goal/kl_scale'] = km['scale_mean']
+    gmode = self.genc(nn.cast(gd), 1).pred()
+    metrics['goal/self_cos'] = cosine_max(sg(self.goal_decode(gmode)), gd).mean()
 
     # --- Imagination: mgr_steps goals x wkr_jumps jumps.
     il, im = self._imagine_loss(repfeat, training)

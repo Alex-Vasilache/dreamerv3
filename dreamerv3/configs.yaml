@@ -145,6 +145,7 @@ defaults:
       mgr_ent: 1e-3
       expl_w: 0.1
       goal_shape: [8, 8]
+      goal_kl_target: 10.0
       jump_mlp: {layers: 2, units: 512}
       goal_mlp: {layers: 2, units: 256}
       loss_scales: {jump_kl: 1.0, jump_h: 1.0, jump_rew: 1.0, jump_con: 1.0, goal_rec: 1.0, goal_kl: 1.0, her: 0.1, wkr_pol: 1.0, wkr_val: 1.0, mgr_pol: 1.0, mgr_val: 1.0}

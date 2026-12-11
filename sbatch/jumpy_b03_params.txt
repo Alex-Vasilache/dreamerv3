@@ -1,0 +1,9 @@
+jumpy pinpad_four 0 h1300 jrate1
+jumpy pinpad_four 0 h1301 jrate2
+jumpy pinpad_four 0 h1302 jrate4
+jumpy pinpad_four 1 h1303 jrate1
+jumpy pinpad_four 1 h1304 jrate2
+jumpy pinpad_four 1 h1305 jrate4
+jumpy pinpad_four 2 h1306 jrate1
+jumpy pinpad_four 2 h1307 jrate2
+jumpy pinpad_four 2 h1308 jrate4
