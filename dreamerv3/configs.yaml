@@ -55,7 +55,7 @@ defaults:
     # sequence with the agent's position reset after, so score scales roughly
     # linearly with episode length -- a 10k-step run is not comparable to the
     # paper's Figure 5 at all.
-    pinpad: {length: 2000}
+    pinpad: {length: 2000, rate: 1}
 
   replay:
     size: 5e6
@@ -2415,3 +2415,22 @@ pubmatch:
   run: {steps: 4e6, train_ratio: 64}
   batch_size: 16
   batch_length: 64
+
+# ---------------------------------------------------------------------------
+# Control-rate test (2026-12-11, branch feat/jumpy-macro). Pin pad at rate n
+# moves 1/n cell per step; episode length and countdown scale by n inside the
+# env. Same physical-time budget and same number of gradient updates at every
+# rate: steps x n, train_ratio / n, horizon (in steps) x n. Base budget 1.5M.
+# Layer AFTER the arm's own blocks (they set horizon/train_ratio/steps).
+rate1:
+  env.pinpad.rate: 1
+  run: {steps: 1.5e6, train_ratio: 64}
+  agent.horizon: 100
+rate2:
+  env.pinpad.rate: 2
+  run: {steps: 3e6, train_ratio: 32}
+  agent.horizon: 200
+rate4:
+  env.pinpad.rate: 4
+  run: {steps: 6e6, train_ratio: 16}
+  agent.horizon: 400

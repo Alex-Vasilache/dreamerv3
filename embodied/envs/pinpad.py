@@ -18,8 +18,15 @@ class PinPad(embodied.Env):
       '8': (  0, 128, 128),
   }
 
-  def __init__(self, task, length=10000):
+  def __init__(self, task, length=10000, rate=1):
+    # rate: control-rate multiplier. At rate n every action moves the player
+    # 1/n of a cell, so crossing a cell takes n steps; the episode length and
+    # the post-success countdown are multiplied by n, so one episode covers
+    # the same physical time at every rate. Rendering stays exact for
+    # n in {1, 2, 4} (4 pixels per cell). rate=1 is the original env.
     assert length > 0
+    assert rate in (1, 2, 4), rate
+    self.rate = int(rate)
     layout = {
         'three': LAYOUT_THREE,
         'four': LAYOUT_FOUR,
@@ -30,7 +37,7 @@ class PinPad(embodied.Env):
     }[task]
     self.layout = np.array([list(line) for line in layout.split('\n')]).T
     assert self.layout.shape == (16, 14), self.layout.shape
-    self.length = length
+    self.length = length * self.rate
     self.random = np.random.RandomState()
     self.pads = set(self.layout.flatten().tolist()) - set('* #\n')
     self.target = tuple(sorted(self.pads))
@@ -41,6 +48,7 @@ class PinPad(embodied.Env):
     print(f'Created PinPad env with sequence: {"->".join(self.target)}')
     self.sequence = collections.deque(maxlen=len(self.target))
     self.player = None
+    self.fine = None
     self.steps = None
     self.done = None
     self.countdown = None
@@ -64,7 +72,7 @@ class PinPad(embodied.Env):
 
   def step(self, action):
     if self.done or action['reset']:
-      self.player = self.spawns[self.random.randint(len(self.spawns))]
+      self._spawn()
       self.sequence.clear()
       self.steps = 0
       self.done = False
@@ -73,24 +81,34 @@ class PinPad(embodied.Env):
     if self.countdown:
       self.countdown -= 1
       if self.countdown == 0:
-        self.player = self.spawns[self.random.randint(len(self.spawns))]
+        self._spawn()
         self.sequence.clear()
     reward = 0.0
     move = [(0, 0), (0, 1), (0, -1), (1, 0), (-1, 0)][action['action']]
-    x = np.clip(self.player[0] + move[0], 0, 15)
-    y = np.clip(self.player[1] + move[1], 0, 13)
-    tile = self.layout[x][y]
-    if tile != '#':
-      self.player = (x, y)
+    n = self.rate
+    fx = int(np.clip(self.fine[0] + move[0], 0, 15 * n))
+    fy = int(np.clip(self.fine[1] + move[1], 0, 13 * n))
+    cx, cy = self._cell(fx), self._cell(fy)
+    if self.layout[cx][cy] != '#':
+      self.fine = (fx, fy)
+      self.player = (cx, cy)
+    tile = self.layout[self.player[0]][self.player[1]]
     if tile in self.pads:
       if not self.sequence or self.sequence[-1] != tile:
         self.sequence.append(tile)
     if tuple(self.sequence) == self.target and not self.countdown:
       reward += 10.0
-      self.countdown = 10
+      self.countdown = 10 * self.rate
     self.steps += 1
     self.done = self.done or (self.steps >= self.length)
     return self._obs(reward=reward, is_last=self.done)
+
+  def _cell(self, f):
+    return (f + self.rate // 2) // self.rate
+
+  def _spawn(self):
+    self.player = self.spawns[self.random.randint(len(self.spawns))]
+    self.fine = (self.player[0] * self.rate, self.player[1] * self.rate)
 
   def _obs(self, reward, is_first=False, is_last=False, is_terminal=False):
     return dict(
@@ -114,11 +132,13 @@ class PinPad(embodied.Env):
         color = np.array(self.COLORS[char])
         color = color if char == current else (10 * color + 90 * white) / 100
         grid[x, y] = color
-    grid[self.player] = (0, 0, 0)
     grid[:, -2:] = (192, 192, 192)
     for i, char in enumerate(self.sequence):
       grid[2 * i + 1, -2] = self.COLORS[char]
     image = np.repeat(np.repeat(grid, 4, 0), 4, 1)
+    # Player drawn at its fine position: 4/rate pixels per step.
+    px, py = self.fine[0] * 4 // self.rate, self.fine[1] * 4 // self.rate
+    image[px:px + 4, py:py + 4] = 0
     return image.transpose((1, 0, 2))
 
 
