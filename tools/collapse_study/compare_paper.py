@@ -22,16 +22,16 @@ LO, HI = 3.5e6, 4.0e6
 ONLY = sys.argv[1:2] == ['only']
 EXTRA = tuple(sys.argv[2:] if ONLY else sys.argv[1:])
 KEYS = EXTRA if ONLY else ('og', 'dv3', 'us') + EXTRA
-POOL = {a[0]: a for a in SETS['goalsur'] + SETS['ussom'] + SETS['dv3m']}
+POOL = {a[0]: a for a in SETS['goalsur'] + SETS['ussom'] + SETS['dv3m'] + SETS['td']}
 arms = [POOL[k] for k in KEYS]
 TAG = ('_only' if ONLY else '') + ''.join('_' + k for k in EXTRA)
 
 # colour + dash + marker per arm (Okabe-Ito; black / orange / grey / blue stay apart under deuteranopia)
 LOOK = {'og': ('#E69F00', (0, (6, 2, 1.5, 2)), 'o'), 'dv3': ('#7F7F7F', (0, (5, 2.5)), 's'), 'us': ('#0072B2', '-', None), 'usn': ('#D55E00', (0, (2, 1.2)), '^'),
         'd8': ('#CC79A7', (0, (4, 1.5, 1, 1.5, 1, 1.5)), 'D'), 'sur': ('#56B4E9', '-', 'v'),
-        'dv3m': ('#7F7F7F', (0, (5, 2.5)), 's')}
+        'dv3m': ('#7F7F7F', (0, (5, 2.5)), 's'), 'rec': ('#0072B2', '-', 'o'), 'td': ('#D55E00', '-', 'D')}
 LABEL = {'og': 'Director (DreamerV3 backbone)', 'dv3': 'DreamerV3', 'us': 'done cap 8 + surprise + US-SOM', 'usn': 'done cap 8 + US-SOM',
-         'd8': 'done cap 8', 'sur': 'done cap 8 + surprise', 'dv3m': 'DreamerV3 (our lr + horizon)'}
+         'd8': 'done cap 8', 'sur': 'done cap 8 + surprise', 'dv3m': 'DreamerV3 (our lr + horizon)', 'rec': 'our agent', 'td': 'our agent + TD replay priority'}
 arms = [(k, LABEL[k], c, p) for k, _, c, p in arms]
 if 'us' not in KEYS and 'usn' in KEYS:   # blue is free: keep the recipe away from OG's orange
   LOOK['usn'] = ('#0072B2', '-', '^')
@@ -47,6 +47,7 @@ def paper(task):
 fig, axes = plt.subplots(2, 3, figsize=(13, 8.2))
 x = (np.arange(0, XMAX, BW) + BW / 2) / 1e6
 rows, norm = [], {k: [] for k in ['paper'] + [a[0] for a in arms]}
+REFK = 'og' if 'og' in KEYS else KEYS[0]   # p-values against this arm
 for ax, (task, title, _) in zip(axes.ravel(), TASKS):
   p = paper(task); g = np.linspace(LO, HI, 11)
   pm, psd = np.interp(g, p[:, 0], p[:, 1]).mean(), np.interp(g, p[:, 0], (p[:, 3] - p[:, 2]) / 2).mean()
@@ -54,7 +55,7 @@ for ax, (task, title, _) in zip(axes.ravel(), TASKS):
   ax.plot(p[:, 0] / 1e6, p[:, 1], color='#000000', lw=2.6, ls=(0, (1, 1.5)), label='Director (paper)')
   cells = [f'{pm:.0f} ± {psd:.0f}']; norm['paper'].append(pm / MAXRET[task]); ref = None
   for key, label, color, pat in arms:
-    seeds = [a for a in (scores(d) for d in runs(pat.format(t=task))) if len(a) and a[:, 0].max() >= FULL]
+    seeds = [a for a in (scores(d) for d in sorted(set(sum((runs(q) for q in pat.format(t=task).split('|')), [])))) if len(a) and a[:, 0].max() >= FULL]
     if not seeds: cells.append('-'); continue
     st = np.stack([binned(a) for a in seeds])
     with np.errstate(all='ignore'):
@@ -64,8 +65,8 @@ for ax, (task, title, _) in zip(axes.ravel(), TASKS):
     ax.plot(x, m, color=color, lw=2.6, ls=ls, marker=mk, markevery=6, ms=7, mec='white', mew=0.8, label=label)
     w = np.array([a[(a[:, 0] >= LO) & (a[:, 0] < HI), 1].mean() for a in seeds])
     norm[key].append(w.mean() / MAXRET[task])
-    if key == 'og': ref = w
-    pv = '' if key == 'og' else f', p={perm_p(ref / MAXRET[task], w / MAXRET[task]):.2f}'
+    if key == REFK: ref = w
+    pv = '' if key == REFK or ref is None else f', p={perm_p(ref / MAXRET[task], w / MAXRET[task]):.2f}'
     cells.append(f'{w.mean():.0f} ± {w.std(ddof=1):.0f} (n={len(w)}{pv})')
   ax.axvspan(LO / 1e6, HI / 1e6, color='#d5d5d2', alpha=0.35, lw=0)
   ax.set_xlim(0, 4); ax.set_ylim(bottom=0); style(ax, title)
