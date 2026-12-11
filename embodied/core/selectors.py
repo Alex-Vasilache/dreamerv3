@@ -42,6 +42,9 @@ class Uniform:
       index = self.rng.integers(0, len(self.keys)).item()
       return self.keys[index]
 
+  def prob(self, key):
+    return 1.0 / max(len(self.keys), 1)
+
   def __setitem__(self, key, stepids):
     with self.lock:
       self.indices[key] = len(self.keys)
@@ -168,11 +171,23 @@ class Prioritized:
     return len(self.items)
 
   def __call__(self):
+    return self.sample_with_prob()[0]
+
+  def prob(self, key):
+    """Current probability of drawing ``key``; nan while untrained (inf-priority) items exist."""
+    total = self.tree.root.uprob
+    mine = self.tree.entries[key].uprob
+    if not np.isfinite(total):
+      return float('nan') if not np.isfinite(mine) else 0.0
+    return mine / total if total > 0 else 1.0 / max(len(self.tree), 1)
+
+  def sample_with_prob(self):
     key = self.tree.sample()
+    p = self.prob(key)   # before zero_on_sample changes it
     if self.zero_on_sample:
       zeros = [0.0] * len(self.items[key])
       self.prioritize(self.items[key], zeros)
-    return key
+    return key, p
 
   def __setitem__(self, key, stepids):
     if not isinstance(stepids[0], bytes):
@@ -273,6 +288,19 @@ class Mixture:
 
   def __call__(self):
     return self.rng.choice(self.selectors, p=self.fractions)()
+
+  def sample_with_prob(self):
+    """Key and its probability under the whole mixture (for importance weights)."""
+    i = self.rng.choice(len(self.selectors), p=self.fractions)
+    chosen = self.selectors[i]
+    if hasattr(chosen, 'sample_with_prob'):
+      key, pi = chosen.sample_with_prob()
+    else:
+      key = chosen(); pi = chosen.prob(key)
+    total = 0.0
+    for j, (sel, frac) in enumerate(zip(self.selectors, self.fractions)):
+      total += float(frac) * (pi if j == i else sel.prob(key))
+    return key, total
 
   def __setitem__(self, key, stepids):
     for selector in self.selectors:

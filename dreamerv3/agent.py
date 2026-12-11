@@ -1057,6 +1057,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     spaces = {}
     spaces['consec'] = elements.Space(np.int32)
     spaces['stepid'] = elements.Space(np.uint8, 20)
+    if float(getattr(self.config, 'replay_is_beta', 0.0)) > 0:
+      spaces['replay_weight'] = elements.Space(np.float32)
     if self.use_hrl and getattr(self, 'goal_replay_real_switch', False):
       spaces['mgr_sw'] = elements.Space(np.float32)
     if self.use_hrl and getattr(self, 'mgr_goal_hist', 0):
@@ -1419,6 +1421,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       obs = {**obs, 'mgr_sw': data['mgr_sw'][:, self.config.replay_context:]}
     if 'mgr_hist' in data:
       obs = {**obs, 'mgr_hist': data['mgr_hist'][:, self.config.replay_context:]}
+    if 'replay_weight' in data:   # importance weights (replay_is_beta), popped in ``loss``
+      obs = {**obs, 'replay_weight': data['replay_weight'][:, self.config.replay_context:]}
     for key in ('mgr_instr', 'mgr_goalidx'):
       if key in data:
         obs = {**obs, key: data[key][:, self.config.replay_context:]}
@@ -1906,6 +1910,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     real_hist = obs.pop('mgr_hist', None)   # real goal history (``mgr_goal_hist``)
     real_instr = obs.pop('mgr_instr', None)
     real_goalidx = obs.pop('mgr_goalidx', None)
+    replay_weight = obs.pop('replay_weight', None)
     reset = obs['is_first']
     B, T = reset.shape
     losses = {}
@@ -2809,7 +2814,19 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
     assert set(losses.keys()) == set(self.scales.keys()), (
         sorted(losses.keys()), sorted(self.scales.keys()))
     metrics.update({f'loss/{k}': v.mean() for k, v in losses.items()})
-    loss = sum([v.mean() * self.scales[k] for k, v in losses.items()])
+    if replay_weight is not None:
+      # Importance weights per replayed sequence (constant over time); every loss
+      # has the batch as its first axis -- WM terms per step, AC terms per
+      # imagination start taken from that sequence.
+      wseq = sg(f32(replay_weight[:, 0]))
+      def wmean(v):
+        assert v.shape[0] == B, (v.shape, B)
+        return (v * wseq.reshape((B,) + (1,) * (v.ndim - 1))).mean()
+      loss = sum([wmean(v) * self.scales[k] for k, v in losses.items()])
+      metrics['replay_is/w_mean'] = wseq.mean()
+      metrics['replay_is/w_min'] = wseq.min()
+    else:
+      loss = sum([v.mean() * self.scales[k] for k, v in losses.items()])
 
     carry = (enc_carry, dyn_carry, dec_carry)
     entries = (enc_entries, dyn_entries, dec_entries)

@@ -346,7 +346,8 @@ def make_replay(config, folder, mode='train'):
     directory /= f'{config.replica:05}'
   kwargs = dict(
       length=length, capacity=int(capacity), online=config.replay.online,
-      chunksize=config.replay.chunksize, directory=directory)
+      chunksize=config.replay.chunksize, directory=directory,
+      is_beta=float(getattr(config.agent, 'replay_is_beta', 0.0)))
   if folder == 'replay' and config.online_learning:
     kwargs['save_wait'] = True
 

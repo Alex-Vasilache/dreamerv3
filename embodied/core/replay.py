@@ -16,7 +16,7 @@ class Replay:
   def __init__(
       self, length, capacity=None, directory=None, chunksize=1024,
       online=False, selector=None, save_wait=False, name='unnamed', seed=0,
-      reward_thresh=0.0):
+      reward_thresh=0.0, is_beta=0.0):
 
     self.length = length
     self.capacity = capacity
@@ -25,6 +25,10 @@ class Replay:
 
     self.sampler = selector if selector is not None else selectors.Uniform(seed)
     self.reward_thresh = float(reward_thresh)
+    # Importance-sampling correction for non-uniform sampling (Schaul et al.
+    # 2016): each batch carries ``replay_weight`` = (1 / (N P(i)))^beta per
+    # sequence, divided by the batch max. beta 0 = no key added.
+    self.is_beta = float(is_beta)
 
     self.chunks = {}
     self.refs = {}
@@ -130,10 +134,20 @@ class Replay:
   def sample(self, batch, mode='train'):
     message = f'Replay buffer {self.name} is empty'
     limiters.wait(lambda: len(self.sampler), message)
-    seqs, is_online = zip(*[self._sample(mode) for _ in range(batch)])
+    seqs, is_online, weights = zip(*[self._sample(mode) for _ in range(batch)])
     data = self._assemble_batch(seqs, 0, self.length)
     data = self._annotate_batch(data, is_online, True)
+    if self.is_beta > 0:
+      w = np.asarray(weights, np.float64)
+      w = w / w.max()
+      data['replay_weight'] = np.repeat(
+          w[:, None], data['is_first'].shape[1], 1).astype(np.float32)
     return data
+
+  def _weight(self, prob):
+    if not self.is_beta or not np.isfinite(prob) or prob <= 0:
+      return 1.0
+    return (1.0 / (len(self.sampler) * prob)) ** self.is_beta
 
   @elements.timer.section('replay_update')
   def update(self, data):
@@ -167,13 +181,19 @@ class Replay:
         if self.online and self.queue and mode == 'train':
           chunkid, index = self.queue.popleft()
           is_online = True
+          weight = 1.0   # fresh data, seen once in order
         else:
           with elements.timer.section('sample'):
-            itemid = self.sampler()
+            if self.is_beta > 0 and hasattr(self.sampler, 'sample_with_prob'):
+              itemid, prob = self.sampler.sample_with_prob()
+              weight = self._weight(prob)
+            else:
+              itemid = self.sampler()
+              weight = 1.0
           chunkid, index = self.items[itemid]
           is_online = False
         seq = self._getseq(chunkid, index, concat=False)
-        return seq, is_online
+        return seq, is_online, weight
       except KeyError:
         continue
 

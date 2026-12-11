@@ -840,6 +840,9 @@ defaults:
     # 2026-10-02), False = the real replayed reward, as flat v3 does.
     repval_pred_reward: False
     replay_mgr_td: False
+    # Importance-sampling exponent beta for prioritized replay (Schaul et al. 2016);
+    # 0 = off. Each replayed sequence's loss is scaled by (1/(N P(i)))^beta / max.
+    replay_is_beta: 0.0
     report: True
     report_gradnorms: False
     # Subset of HRL goal-proposal modes to render videos for. Director's original
@@ -2270,6 +2273,10 @@ replay_mgrtd:
   agent: {replay_mgr_td: True}
   replay:
     fracs: {uniform: 0.5, priority: 0.5, recency: 0.0}
+
+# TD priority with importance weights, fixed beta 0.6 (R2D2's value) (2026-12-11).
+replay_is06:
+  agent: {replay_is_beta: 0.6}
 
 replay_rew30:
   replay.reward_frac: 0.3
