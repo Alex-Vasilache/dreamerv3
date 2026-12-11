@@ -109,6 +109,11 @@ def cross50(a):
 def perm_p(x, y):
   allv = np.array(list(x) + list(y), float); n = len(x)
   obs = abs(np.mean(y) - np.mean(x)); hits = tot = 0
+  from math import factorial as F
+  if F(len(allv)) // (F(n) * F(len(allv) - n)) > 50000:   # too many splits to enumerate: sample 20000
+    rng = np.random.default_rng(0)
+    d = [abs(q[n:].mean() - q[:n].mean()) for q in (rng.permutation(allv) for _ in range(20000))]
+    return float(np.mean(np.array(d) >= obs - 1e-9))
   for idx in itertools.combinations(range(len(allv)), n):
     m = np.zeros(len(allv), bool); m[list(idx)] = True
     hits += abs(allv[~m].mean() - allv[m].mean()) >= obs - 1e-9; tot += 1
