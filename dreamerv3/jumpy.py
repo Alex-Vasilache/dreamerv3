@@ -115,7 +115,9 @@ class JumpyAgent(embodied.jax.Agent):
     rc = config.dyn.rssm
     self.deter, self.stoch, self.classes = rc.deter, rc.stoch, rc.classes
     self.jump = nn.MLP(**jc.jump_mlp, name='jump')
-    self.jump_out = nn.Linear(self.deter, name='jump_out')
+    # Gated like the RSSM GRU so imagined deter stays in [-1, 1] when chained
+    # (an ungated residual grew the norm 6 -> 200 over 32 jumps, 12-12).
+    self.jump_out = nn.Linear(2 * self.deter, name='jump_out')
     self.jump_prior = nn.MLP(**jc.jump_mlp, name='jump_prior')
     self.jump_logit = nn.Linear(self.stoch * self.classes, name='jump_logit')
     self.jrew = embodied.jax.MLPHead(scalar, **config.rewhead, name='jrew')
@@ -315,7 +317,9 @@ class JumpyAgent(embodied.jax.Agent):
     """Returns predicted end deter, prior logits."""
     flat = f32(stoch).reshape((*stoch.shape[:-2], -1))
     x = jnp.concatenate([f32(deter), flat, f32(macro)], -1)
-    h = f32(deter) + f32(self.jump_out(self.jump(nn.cast(x))))
+    cand, upd = jnp.split(f32(self.jump_out(self.jump(nn.cast(x)))), 2, -1)
+    upd = jax.nn.sigmoid(upd - 1)
+    h = upd * jnp.tanh(cand) + (1 - upd) * f32(deter)
     logit = f32(self.jump_logit(self.jump_prior(nn.cast(h))))
     logit = logit.reshape((*logit.shape[:-1], self.stoch, self.classes))
     return h, logit
@@ -655,6 +659,15 @@ class JumpyAgent(embodied.jax.Agent):
         'wkr/end_cos': wrew[:, -1].mean(), 'wkr/ent': went.mean(),
         'wkr/tau_mean': wtau.mean(), 'wkr/scale': wscale,
         'wkr/tau_std': wtau.std()})
+    hn = jnp.linalg.norm(alld, axis=-1)
+    metrics.update({
+        'diag/h_norm_0': hn[:, 0].mean(), 'diag/h_norm_W': hn[:, W].mean(),
+        'diag/h_norm_end': hn[:, -1].mean(),
+        'diag/goal_norm': jnp.linalg.norm(sgoal, axis=-1).mean(),
+        'diag/cos_goal_start': cosine_max(sgoal, sdet[:, 0]).mean(),
+        'diag/cos_start_end': cosine_max(sdet[:, 0], sdet[:, -1]).mean(),
+        'diag/cos_first_jump': cosine_max(sdet[:, 0], sdet[:, 1]).mean(),
+        'diag/wrew_first': wrew[:, 0].mean()})
 
     # ----- Manager: H steps, each a chain of W jumps.
     gsum = jnp.cumsum(jnp.concatenate([
