@@ -212,7 +212,10 @@ def main(argv=None):
 
 
 def make_agent(config):
-  from .agent import Agent
+  if config.agent.get('impl', 'hrl') == 'jumpy':
+    from .jumpy import JumpyAgent as Agent
+  else:
+    from .agent import Agent
   env = make_env(config, 0)
   notlog = lambda k: not k.startswith('log/')
   obs_space = {k: v for k, v in env.obs_space.items() if notlog(k)}

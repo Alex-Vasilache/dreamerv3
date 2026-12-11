@@ -1,0 +1,739 @@
+"""Variable-time macro-action ("jumpy") hierarchical agent.
+
+Design: https://claude.ai/artifact/38UQ9QjB4xdbCcUP1w1J85 (2026-12-11).
+
+  * World model: the unchanged DreamerV3 RSSM, trained with gradients on the
+    last `jumpy.window` steps of each replay sequence.
+  * No-gradient pass: every train step first filters the WHOLE sequence
+    (batch_length >= window, >= 2 x the longest jump) without gradients. Its
+    states are the carry for the gradient window, the replay write-back, and
+    the targets for the jump model.
+  * Macro action A = (len, code). len = log of the duration in base time units
+    (seconds); code = the first M cosine (DCT-II) coefficients of the action
+    sequence on a normalised clock u in (0, 1). Exact for durations <= M steps.
+  * Jump model F: (s_t, A) -> s_{t+D} in one call, with reward / continuation
+    read out from (s_t, A, predicted end state).
+  * Manager: picks a goal code every `jumpy.wkr_jumps` jumps (Director goal
+    autoencoder, 8x8 one-hot). Worker: picks macro actions toward the goal,
+    paid after every jump by cosine_max(end state, goal). Imagination chains
+    mgr_steps x wkr_jumps jumps; all discounts are gamma_s ** duration.
+
+Everything time-related is in base units (one base unit = one step at rate 1),
+so the same config means the same behaviour at every control rate; only
+`jumpy.dt` (= 1 / rate) changes.
+"""
+
+import math
+import re
+
+import elements
+import embodied.jax
+import embodied.jax.nets as nn
+import jax
+import jax.numpy as jnp
+import ninjax as nj
+import numpy as np
+import optax
+
+from . import rssm
+
+f32 = jnp.float32
+i32 = jnp.int32
+sg = jax.lax.stop_gradient
+sample = lambda xs: jax.tree.map(lambda x: x.sample(nj.seed()), xs)
+isimage = lambda s: s.dtype == np.uint8 and len(s.shape) == 3
+
+
+def cosine_max(goal, feat):
+  goal, feat = f32(goal), f32(feat)
+  gnorm = jnp.linalg.norm(goal, axis=-1, keepdims=True) + 1e-12
+  fnorm = jnp.linalg.norm(feat, axis=-1, keepdims=True) + 1e-12
+  norm = jnp.maximum(gnorm, fnorm)
+  return ((goal / norm) * (feat / norm)).sum(-1)
+
+
+def lambda_return(rew, disc, val, lam):
+  """ret_t = r_t + d_t ((1 - lam) v_{t+1} + lam ret_{t+1}); ret_T = v_T.
+
+  rew, disc: [B, T]; val: [B, T + 1]. Returns [B, T].
+  """
+  rets = [val[:, -1]]
+  for t in reversed(range(rew.shape[1])):
+    nxt = (1 - lam) * val[:, t + 1] + lam * rets[-1]
+    rets.append(rew[:, t] + disc[:, t] * nxt)
+  return jnp.stack(list(reversed(rets))[:-1], 1)
+
+
+class JumpyAgent(embodied.jax.Agent):
+
+  banner = ['--- Jumpy macro-action agent ---']
+
+  def __init__(self, obs_space, act_space, config):
+    self.obs_space = obs_space
+    self.act_space = act_space
+    self.config = config
+    jc = self.jc = config.jumpy
+
+    exclude = ('is_first', 'is_last', 'is_terminal', 'reward')
+    enc_space = {k: v for k, v in obs_space.items() if k not in exclude}
+    dec_space = {k: v for k, v in obs_space.items() if k not in exclude}
+    self.enc = rssm.Encoder(enc_space, **config.enc.simple, name='enc')
+    self.dyn = rssm.RSSM(act_space, **config.dyn.rssm, name='dyn')
+    self.dec = rssm.Decoder(dec_space, **config.dec.simple, name='dec')
+    self.feat2tensor = lambda x: jnp.concatenate([
+        nn.cast(x['deter']),
+        nn.cast(x['stoch'].reshape((*x['stoch'].shape[:-2], -1)))], -1)
+
+    scalar = elements.Space(np.float32, ())
+    binary = elements.Space(bool, (), 0, 2)
+    self.rew = embodied.jax.MLPHead(scalar, **config.rewhead, name='rew')
+    self.con = embodied.jax.MLPHead(binary, **config.conhead, name='con')
+
+    # Action layout for the macro code: discrete keys one-hot, continuous raw.
+    self.akeys = sorted(act_space.keys())
+    self.adims = {}
+    for k in self.akeys:
+      s = act_space[k]
+      if s.discrete:
+        assert s.shape == (), ('only scalar discrete actions', k, s)
+        self.adims[k] = int(s.high) if s.high is not None else int(s.classes)
+      else:
+        self.adims[k] = int(np.prod(s.shape))
+    self.A = sum(self.adims.values())
+    self.M = int(jc.dct)
+    self.codedim = self.M * self.A
+
+    # Durations, in base units. Policy output x in [-1, 1] maps to
+    # log tau in [log tau_lo, log tau_hi]; the same x means the same duration
+    # at every control rate.
+    self.dt = float(jc.dt)
+    self.tau_lo, self.tau_hi = float(jc.tau_lo), float(jc.tau_hi)
+    self.dmax = max(1, int(round(self.tau_hi / self.dt)))
+    self.gamma = 1 - 1 / float(jc.horizon)  # per base unit
+
+    # Jump model.
+    rc = config.dyn.rssm
+    self.deter, self.stoch, self.classes = rc.deter, rc.stoch, rc.classes
+    self.jump = nn.MLP(**jc.jump_mlp, name='jump')
+    self.jump_out = nn.Linear(self.deter, name='jump_out')
+    self.jump_prior = nn.MLP(**jc.jump_mlp, name='jump_prior')
+    self.jump_logit = nn.Linear(self.stoch * self.classes, name='jump_logit')
+    self.jrew = embodied.jax.MLPHead(scalar, **config.rewhead, name='jrew')
+    self.jcon = embodied.jax.MLPHead(binary, **config.conhead, name='jcon')
+
+    # Goal autoencoder (Director): deter -> 8x8 one-hot -> deter.
+    gshape = tuple(jc.goal_shape)
+    self.gshape = gshape
+    gspace = elements.Space(np.float32, gshape, 0, 1)
+    self.genc = embodied.jax.MLPHead(
+        gspace, 'onehot', **jc.goal_mlp, name='genc')
+    self.gdec = embodied.jax.MLPHead(
+        elements.Space(np.float32, (self.deter,)), 'mse', **jc.goal_mlp,
+        name='gdec')
+
+    # Manager over goal codes, worker over macro actions.
+    self.mgr = embodied.jax.MLPHead(
+        {'goal': gspace}, {'goal': 'onehot'}, **config.policy, name='mgr')
+    wspace = {
+        'len': elements.Space(np.float32, (1,), -1, 1),
+        'code': elements.Space(np.float32, (self.codedim,), -1, 1)}
+    self.wkr = embodied.jax.MLPHead(
+        wspace, {'len': 'bounded_normal', 'code': 'bounded_normal'},
+        **config.policy, name='wkr')
+    self.mval = embodied.jax.MLPHead(scalar, **config.value, name='mval')
+    self.wval = embodied.jax.MLPHead(scalar, **config.value, name='wval')
+    self.mslow = embodied.jax.SlowModel(
+        embodied.jax.MLPHead(scalar, **config.value, name='mslow'),
+        source=self.mval, **config.slowvalue)
+    self.wslow = embodied.jax.SlowModel(
+        embodied.jax.MLPHead(scalar, **config.value, name='wslow'),
+        source=self.wval, **config.slowvalue)
+    self.mretnorm = embodied.jax.Normalize(**config.retnorm, name='mretnorm')
+    self.wretnorm = embodied.jax.Normalize(**config.retnorm, name='wretnorm')
+    self.eretnorm = embodied.jax.Normalize(**config.retnorm, name='eretnorm')
+
+    self.modules = [
+        self.dyn, self.enc, self.dec, self.rew, self.con,
+        self.jump, self.jump_out, self.jump_prior, self.jump_logit,
+        self.jrew, self.jcon, self.genc, self.gdec,
+        self.mgr, self.wkr, self.mval, self.wval]
+    self.opt = embodied.jax.Optimizer(
+        self.modules, self._make_opt(**config.opt), summary_depth=1,
+        name='opt')
+
+    scales = dict(self.config.loss_scales)
+    rec = scales.pop('rec')
+    keep = ('dyn', 'rep', 'rew', 'con')
+    scales = {k: v for k, v in scales.items() if k in keep}
+    scales.update({k: rec for k in dec_space})
+    scales.update(dict(jc.loss_scales))
+    self.scales = scales
+
+  # ---------------------------------------------------------------------------
+  # Plumbing
+
+  @property
+  def policy_keys(self):
+    return '^(enc|dyn|dec|gdec|mgr|wkr)/'
+
+  @property
+  def ext_space(self):
+    spaces = {}
+    spaces['consec'] = elements.Space(np.int32)
+    spaces['stepid'] = elements.Space(np.uint8, 20)
+    if self.config.replay_context:
+      spaces.update(elements.tree.flatdict(dict(
+          enc=self.enc.entry_space,
+          dyn=self.dyn.entry_space,
+          dec=self.dec.entry_space)))
+    return spaces
+
+  def init_policy(self, batch_size):
+    zeros = lambda x: jnp.zeros((batch_size, *x.shape), x.dtype)
+    hrl = dict(
+        goal=jnp.zeros((batch_size, self.deter), f32),
+        code=jnp.zeros((batch_size, self.codedim), f32),
+        dur=jnp.zeros((batch_size,), i32),
+        step=jnp.zeros((batch_size,), i32),
+        jumps=jnp.full((batch_size,), int(self.jc.wkr_jumps), i32))
+    return (
+        self.enc.initial(batch_size),
+        self.dyn.initial(batch_size),
+        self.dec.initial(batch_size),
+        jax.tree.map(zeros, self.act_space),
+        hrl)
+
+  def init_train(self, batch_size):
+    zeros = lambda x: jnp.zeros((batch_size, *x.shape), x.dtype)
+    return (
+        self.enc.initial(batch_size),
+        self.dyn.initial(batch_size),
+        self.dec.initial(batch_size),
+        jax.tree.map(zeros, self.act_space))
+
+  def init_report(self, batch_size):
+    return self.init_train(batch_size)
+
+  # ---------------------------------------------------------------------------
+  # Macro-action codec
+
+  def _actvec(self, act):
+    """Dict of actions [..] -> float vector [..., A]."""
+    parts = []
+    for k in self.akeys:
+      x = act[k]
+      if self.act_space[k].discrete:
+        parts.append(jax.nn.one_hot(x, self.adims[k], dtype=f32))
+      else:
+        parts.append(f32(x).reshape((*x.shape[:x.ndim - len(
+            self.act_space[k].shape)], -1)))
+    return jnp.concatenate(parts, -1)
+
+  def _basis(self, dur, j):
+    """cos(pi m u_j), u_j = (j + .5) / dur. dur, j: [...]. -> [..., M]."""
+    u = (f32(j) + 0.5) / jnp.maximum(f32(dur), 1.0)
+    m = jnp.arange(self.M, dtype=f32)
+    return jnp.cos(jnp.pi * m * u[..., None])
+
+  def _code_scale(self):
+    """Per-(m, a) affine map raw coefficient -> [-1, 1]: code = raw * s + b."""
+    s = np.full((self.M, self.A), 0.5, np.float32)
+    b = np.zeros((self.M, self.A), np.float32)
+    off = 0
+    for k in self.akeys:
+      d = self.adims[k]
+      if self.act_space[k].discrete:
+        s[0, off:off + d], b[0, off:off + d] = 2.0, -1.0
+      else:
+        s[0, off:off + d] = 1.0
+      off += d
+    return jnp.asarray(s), jnp.asarray(b)
+
+  def encode_macro(self, avec, dur):
+    """avec: [N, Dmax, A] (positions >= dur ignored); dur: [N] int >= 1.
+
+    Returns code [N, M * A] in [-1, 1].
+    """
+    N, Dm, _ = avec.shape
+    j = jnp.arange(Dm)[None, :].repeat(N, 0)
+    basis = self._basis(dur[:, None], j)  # [N, Dm, M]
+    mask = f32(j < dur[:, None])[..., None]
+    raw = jnp.einsum('njm,nja->nma', basis * mask, avec)
+    w = jnp.where(jnp.arange(self.M) == 0, 1.0, 2.0)[None, :, None]
+    raw = raw * w / jnp.maximum(f32(dur), 1.0)[:, None, None]
+    raw = raw * f32(jnp.arange(self.M)[None, :, None] < dur[:, None, None])
+    s, b = self._code_scale()
+    code = jnp.clip(raw * s + b, -1.0, 1.0)
+    return code.reshape((N, -1))
+
+  def decode_step(self, code, dur, j):
+    """code [B, M*A], dur, j [B] -> action dict for step j of the macro."""
+    s, b = self._code_scale()
+    raw = (code.reshape((-1, self.M, self.A)) - b) / s
+    raw = raw * f32(jnp.arange(self.M)[None, :, None] < dur[:, None, None])
+    vec = jnp.einsum('bm,bma->ba', self._basis(dur, j), raw)
+    out, off = {}, 0
+    for k in self.akeys:
+      d = self.adims[k]
+      part = vec[:, off:off + d]
+      if self.act_space[k].discrete:
+        out[k] = jnp.argmax(part, -1).astype(self.act_space[k].dtype)
+      else:
+        sp = self.act_space[k]
+        out[k] = jnp.clip(part, sp.low, sp.high).reshape(
+            (-1, *sp.shape)).astype(sp.dtype)
+      off += d
+    return out
+
+  def _len2dur(self, x):
+    """Worker length output x in [-1, 1] -> (steps int >= 1, tau base units)."""
+    lo, hi = math.log(self.tau_lo), math.log(self.tau_hi)
+    tau = jnp.exp(lo + (f32(x) + 1) / 2 * (hi - lo))
+    dur = jnp.clip(jnp.round(tau / self.dt), 1, self.dmax).astype(i32)
+    return dur, f32(dur) * self.dt
+
+  def _dur2len(self, dur):
+    lo, hi = math.log(self.tau_lo), math.log(self.tau_hi)
+    tau = jnp.maximum(f32(dur) * self.dt, 1e-6)
+    return jnp.clip(2 * (jnp.log(tau) - lo) / (hi - lo) - 1, -1, 1)
+
+  def _macro_in(self, code, tau):
+    lo, hi = math.log(self.tau_lo), math.log(self.tau_hi)
+    ell = 2 * (jnp.log(jnp.maximum(tau, 1e-6)) - lo) / (hi - lo) - 1
+    return jnp.concatenate([f32(code), f32(ell)[..., None]], -1)
+
+  # ---------------------------------------------------------------------------
+  # Jump model and goals
+
+  def jump_predict(self, deter, stoch, macro):
+    """Returns predicted end deter, prior logits."""
+    flat = f32(stoch).reshape((*stoch.shape[:-2], -1))
+    x = jnp.concatenate([f32(deter), flat, f32(macro)], -1)
+    h = f32(deter) + f32(self.jump_out(self.jump(nn.cast(x))))
+    logit = f32(self.jump_logit(self.jump_prior(nn.cast(h))))
+    logit = logit.reshape((*logit.shape[:-1], self.stoch, self.classes))
+    return h, logit
+
+  def _zdist(self, logit):
+    out = embodied.jax.outs.OneHot(logit, self.config.dyn.rssm.unimix)
+    return embodied.jax.outs.Agg(out, 1, jnp.sum)
+
+  def jump_step(self, deter, stoch, macro):
+    """Imagination step: sample end state, read out reward / continuation."""
+    h, logit = self.jump_predict(deter, stoch, macro)
+    z = sg(self._zdist(logit).sample(nj.seed()))
+    rin = self._readin(deter, stoch, macro, h, z)
+    rew = f32(self.jrew(rin, 1).pred())
+    con = f32(self.jcon(rin, 1).prob(1))
+    return h, z, rew, con
+
+  def _readin(self, deter, stoch, macro, h1, z1):
+    flat = lambda s: f32(s).reshape((*s.shape[:-2], -1))
+    return nn.cast(jnp.concatenate([
+        f32(deter), flat(stoch), f32(macro), f32(h1), flat(z1)], -1))
+
+  def goal_decode(self, gcode):
+    flat = gcode.reshape((*gcode.shape[:-2], -1))
+    return f32(self.gdec(nn.cast(flat), flat.ndim - 1).pred())
+
+  def goal_expl(self, deter):
+    """Goal-autoencoder reconstruction error (Director's exploration reward)."""
+    code = self.genc(nn.cast(deter), 1).pred()
+    rec = self.goal_decode(code)
+    return ((rec - f32(deter)) ** 2).mean(-1)
+
+  def _stoch_flat(self, stoch):
+    return f32(stoch).reshape((*stoch.shape[:-2], -1))
+
+  def _feat(self, deter, stoch):
+    return nn.cast(jnp.concatenate([f32(deter), self._stoch_flat(stoch)], -1))
+
+  # ---------------------------------------------------------------------------
+  # Acting
+
+  def policy(self, carry, obs, mode='train'):
+    (enc_carry, dyn_carry, dec_carry, prevact, hrl) = carry
+    kw = dict(training=False, single=True)
+    reset = obs['is_first']
+    enc_carry, enc_entry, tokens = self.enc(enc_carry, obs, reset, **kw)
+    dyn_carry, dyn_entry, feat = self.dyn.observe(
+        dyn_carry, tokens, prevact, reset, **kw)
+    dec_entry = {}
+    deter, stoch = feat['deter'], feat['stoch']
+    fin = self._feat(deter, stoch)
+    B = reset.shape[0]
+    W = int(self.jc.wkr_jumps)
+
+    need_jump = reset | (hrl['step'] >= hrl['dur'])
+    need_goal = need_jump & (reset | (hrl['jumps'] >= W))
+
+    gcode = sample(self.mgr(fin, bdims=1))['goal']
+    goal = jnp.where(need_goal[:, None], self.goal_decode(gcode), hrl['goal'])
+    win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
+    wact = sample(self.wkr(win, bdims=1))
+    dur_new, _ = self._len2dur(wact['len'][:, 0])
+    code = jnp.where(need_jump[:, None], f32(wact['code']), hrl['code'])
+    dur = jnp.where(need_jump, dur_new, hrl['dur'])
+    step = jnp.where(need_jump, 0, hrl['step'])
+    jumps = jnp.where(need_goal, 1, jnp.where(need_jump, hrl['jumps'] + 1,
+                                               hrl['jumps']))
+    act = self.decode_step(code, dur, step)
+    hrl = dict(goal=goal, code=code, dur=dur, step=step + 1, jumps=jumps)
+
+    out = {}
+    out['finite'] = elements.tree.flatdict(jax.tree.map(
+        lambda x: jnp.isfinite(x).all(range(1, x.ndim)),
+        dict(obs=obs, tokens=tokens, feat=feat)))
+    out['log/jump_dur'] = f32(dur) * self.dt
+    out['log/new_goal'] = f32(need_goal)
+    carry = (enc_carry, dyn_carry, dec_carry, act, hrl)
+    if self.config.replay_context:
+      out.update(elements.tree.flatdict(dict(
+          enc=enc_entry, dyn=dyn_entry, dec=dec_entry)))
+    return carry, act, out
+
+  # ---------------------------------------------------------------------------
+  # Training
+
+  def train(self, carry, data):
+    carry, obs, prevact, stepid = self._apply_replay_context(carry, data)
+    enc_carry, dyn_carry, dec_carry = carry
+    reset = obs['is_first']
+    B, L = reset.shape
+    Wn = min(int(self.jc.window), L)
+
+    # No-gradient pass over the whole sequence.
+    _, _, tokens = self.enc(enc_carry, obs, reset, training=False)
+    end_carry, entries, feat = self.dyn.observe(
+        dyn_carry, tokens, prevact, reset, training=False)
+    ng = sg(dict(deter=f32(feat['deter']), stoch=f32(feat['stoch']),
+                 logit=f32(feat['logit'])))
+
+    # Gradient window = last Wn steps, started from the no-grad state.
+    cut = L - Wn
+    if cut > 0:
+      wcarry = nn.cast(dict(deter=ng['deter'][:, cut - 1],
+                            stoch=ng['stoch'][:, cut - 1]))
+    else:
+      wcarry = dyn_carry
+    win = lambda x: x[:, cut:]
+    wobs = jax.tree.map(win, obs)
+    wprev = jax.tree.map(win, prevact)
+    wcarry = (enc_carry, wcarry, dec_carry)
+
+    metrics, (outs, mets) = self.opt(
+        self.loss, wcarry, wobs, wprev, ng, obs, prevact,
+        training=True, has_aux=True)
+    metrics.update(mets)
+    self.mslow.update()
+    self.wslow.update()
+
+    out = {}
+    if self.config.replay_context:
+      updates = elements.tree.flatdict(dict(
+          stepid=stepid, enc={}, dyn=dict(
+              deter=nn.cast(ng['deter']), stoch=nn.cast(ng['stoch'])), dec={}))
+      out['replay'] = updates
+    carry = (enc_carry, sg(end_carry), dec_carry,
+             {k: data[k][:, -1] for k in self.act_space})
+    return carry, out, metrics
+
+  def loss(self, carry, obs, prevact, ng, fobs, fprev, training):
+    enc_carry, dyn_carry, dec_carry = carry
+    jc = self.jc
+    reset = obs['is_first']
+    B, T = reset.shape
+    losses, metrics = {}, {}
+
+    # --- World model (gradient window), as DreamerV3.
+    enc_carry, _, tokens = self.enc(enc_carry, obs, reset, training)
+    dyn_carry, _, los, repfeat, mets = self.dyn.loss(
+        dyn_carry, tokens, prevact, reset, training)
+    losses.update(los)
+    metrics.update({f'wm/{k}': v for k, v in mets.items()})
+    dec_carry, _, recons = self.dec(dec_carry, repfeat, reset, training)
+    inp = self.feat2tensor(repfeat)
+    losses['rew'] = self.rew(inp, 2).loss(obs['reward'])
+    losses['con'] = self.con(inp, 2).loss(f32(~obs['is_terminal']))
+    for key, recon in recons.items():
+      space, value = self.obs_space[key], obs[key]
+      target = f32(value) / 255 if isimage(space) else value
+      losses[key] = recon.loss(sg(target))
+
+    # --- Jump pairs from the no-grad states of the full sequence.
+    jl, jm = self._jump_loss(ng, fobs, fprev)
+    losses.update(jl)
+    metrics.update(jm)
+
+    # --- Goal autoencoder on window states.
+    gd = sg(f32(repfeat['deter'])).reshape((B * T, -1))
+    gdist = self.genc(nn.cast(gd), 1)
+    gcode = gdist.sample(nj.seed())
+    grec = self.goal_decode(gcode)
+    losses['goal_rec'] = ((grec - gd) ** 2).mean(-1).reshape((B, T))
+    uni = float(np.prod(self.gshape[:-1])) * math.log(self.gshape[-1])
+    losses['goal_kl'] = (uni - gdist.entropy()).reshape((B, T))
+    metrics['goal/rec'] = losses['goal_rec'].mean()
+
+    # --- Imagination: mgr_steps goals x wkr_jumps jumps.
+    il, im = self._imagine_loss(repfeat, training)
+    losses.update(il)
+    metrics.update(im)
+
+    # Reduce everything to scalars with the scales.
+    total = 0.0
+    for k, v in losses.items():
+      metrics[f'loss/{k}'] = v.mean()
+      total = total + v.mean() * self.scales[k]
+    outs = {}
+    return total, (outs, metrics)
+
+  def _jump_loss(self, ng, obs, prevact):
+    jc = self.jc
+    B, L = obs['is_first'].shape
+    P = int(jc.pairs)
+    dmax = min(self.dmax, L - 1)
+    # Log-uniform duration in [1, dmax], then start uniform in [0, L-1-D].
+    u = jax.random.uniform(nj.seed(), (B, P))
+    dur = jnp.clip(jnp.floor(jnp.exp(u * jnp.log(dmax + 1.0))), 1, dmax)
+    dur = dur.astype(i32)
+    v = jax.random.uniform(nj.seed(), (B, P))
+    start = jnp.floor(v * f32(L - dur)).astype(i32)
+    start = jnp.clip(start, 0, L - 1 - dur)
+
+    # Truncate at the first episode start inside (t, t + D].
+    offs = jnp.arange(1, dmax + 1)  # [Dm]
+    idx = jnp.clip(start[..., None] + offs, 0, L - 1)  # [B, P, Dm]
+    bidx = jnp.arange(B)[:, None, None]
+    isf = obs['is_first'][bidx, idx] & (offs <= dur[..., None])
+    firstpos = jnp.where(isf.any(-1), jnp.argmax(isf, -1) + 1, dur + 1)
+    dur = jnp.minimum(dur, firstpos - 1)
+    valid = f32(dur >= 1)
+    dur = jnp.maximum(dur, 1)
+    inwin = offs <= dur[..., None]  # [B, P, Dm]
+
+    # Targets.
+    end = jnp.clip(start + dur, 0, L - 1)
+    g = lambda x, t: x[jnp.arange(B)[:, None], t]
+    h0, z0 = g(ng['deter'], start), g(ng['stoch'], start)
+    h1, logit1 = g(ng['deter'], end), g(ng['logit'], end)
+    gstep = self.gamma ** self.dt
+    rews = f32(obs['reward'])[bidx, idx]
+    disc = gstep ** f32(offs - 1)
+    R = (rews * disc * inwin).sum(-1)
+    term = f32(obs['is_terminal'])[bidx, idx]
+    C = jnp.prod(jnp.where(inwin, 1 - term, 1.0), -1)
+
+    # Macro action of the real actions a_{t..t+D-1} = prevact[t+1..t+D].
+    avec = self._actvec({k: v[bidx, idx] for k, v in prevact.items()})
+    code = self.encode_macro(avec.reshape((B * P, dmax, -1)),
+                             dur.reshape(-1)).reshape((B, P, -1))
+    tau = f32(dur) * self.dt
+    macro = self._macro_in(code, tau)
+
+    hp, lp = self.jump_predict(h0, z0, macro)
+    post = self._zdist(sg(logit1))
+    prior = self._zdist(lp)
+    kl = post.kl(prior)
+    kl_c = jnp.maximum(kl, float(self.config.dyn.rssm.free_nats))
+    hmse = ((hp - sg(h1)) ** 2).mean(-1)
+    zs = sg(prior.sample(nj.seed()))
+    rin = self._readin(h0, z0, macro, sg(hp), zs)
+    rl = self.jrew(rin, 2).loss(sg(R))
+    cl = self.jcon(rin, 2).loss(sg(C))
+
+    losses = {
+        'jump_kl': kl_c * valid,
+        'jump_h': hmse * valid,
+        'jump_rew': rl * valid,
+        'jump_con': cl * valid,
+    }
+    metrics = {}
+    # Error by duration (base units): <=1, (1, 4], (4, 16], > 16.
+    edges = [(0, 1), (1, 4), (4, 16), (16, 1e9)]
+    for lo, hi in edges:
+      m = valid * f32((tau > lo) & (tau <= hi))
+      n = jnp.maximum(m.sum(), 1.0)
+      metrics[f'jump/kl_{lo}_{int(min(hi, 999))}'] = (kl * m).sum() / n
+      metrics[f'jump/hmse_{lo}_{int(min(hi, 999))}'] = (hmse * m).sum() / n
+    metrics['jump/dur_mean'] = (tau * valid).sum() / jnp.maximum(valid.sum(), 1)
+    metrics['jump/R_mean'] = R.mean()
+    # HER for the worker: from s_t, reaching s_{t+D} is done by this macro.
+    if self.scales.get('her', 0):
+      goal = sg(self.goal_decode(self.genc(nn.cast(h1), 2).pred()))
+      win = nn.cast(jnp.concatenate([
+          f32(h0), self._stoch_flat(z0), goal], -1))
+      pol = self.wkr(win, 2)
+      tlen = self._dur2len(dur)[..., None] * 0.999
+      logp = (pol['len'].logp(sg(tlen)) +
+              pol['code'].logp(sg(jnp.clip(code, -0.999, 0.999))))
+      losses['her'] = -logp * valid / (self.codedim + 1)
+      metrics['her/logp'] = logp.mean()
+    return losses, metrics
+
+  def _imagine_loss(self, repfeat, training):
+    jc = self.jc
+    H, W = int(jc.mgr_steps), int(jc.wkr_jumps)
+    B, T = repfeat['deter'].shape[:2]
+    N = B * T
+    deter0 = sg(f32(repfeat['deter'])).reshape((N, -1))
+    stoch0 = sg(f32(repfeat['stoch'])).reshape((N, self.stoch, self.classes))
+
+    def step(carry, j):
+      deter, stoch, goal, gcode = carry
+      fin = self._feat(deter, stoch)
+      mdist = self.mgr(fin, 1)
+      newcode = sg(mdist['goal'].sample(nj.seed()))
+      isnew = (j % W) == 0
+      gcode = jnp.where(isnew, newcode, gcode)
+      goal = jnp.where(isnew, sg(self.goal_decode(newcode)), goal)
+      win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
+      wact = sample(self.wkr(win, 1))
+      wact = sg(jax.tree.map(f32, wact))
+      _, tau = self._len2dur(wact['len'][:, 0])
+      macro = self._macro_in(wact['code'], tau)
+      h1, z1, rew, con = self.jump_step(deter, stoch, macro)
+      h1, z1 = sg(h1), sg(z1)
+      wrew = cosine_max(goal, h1)
+      expl = self.goal_expl(h1)
+      outs = dict(deter=deter, stoch=stoch, goal=goal, gcode=gcode,
+                  wlen=wact['len'], wcode=wact['code'], tau=tau,
+                  rew=sg(rew), con=sg(con), wrew=sg(wrew), expl=sg(expl))
+      return (h1, z1, goal, gcode), outs
+
+    init = (deter0, stoch0, jnp.zeros((N, self.deter), f32),
+            jnp.zeros((N, *self.gshape), f32))
+    (hl, zl, _, _), tr = nj.scan(step, init, jnp.arange(H * W), axis=0)
+    # tr: [J, N, ...] -> [N, J, ...]
+    tr = jax.tree.map(lambda x: jnp.swapaxes(x, 0, 1), tr)
+    J = H * W
+    alld = jnp.concatenate([tr['deter'], hl[:, None]], 1)  # [N, J+1, D]
+    alls = jnp.concatenate([tr['stoch'], zl[:, None]], 1)
+    losses, metrics = {}, {}
+    lam = float(jc.lam)
+
+    # ----- Worker: segments of W jumps with a fixed goal.
+    def seg(x):  # [N, J, ...] -> [N*H, W, ...]
+      return x.reshape((N * H, W, *x.shape[2:]))
+    # states of segment k: s_{kW .. kW+W}
+    segidx = (jnp.arange(H)[:, None] * W + jnp.arange(W + 1)[None])  # [H, W+1]
+    sdet = alld[:, segidx].reshape((N * H, W + 1, -1))
+    ssto = alls[:, segidx].reshape((N * H, W + 1, self.stoch, self.classes))
+    sgoal = tr['goal'][:, ::W].reshape((N * H, -1))
+    sgoalr = jnp.repeat(sgoal[:, None], W + 1, 1)
+    wfeat = nn.cast(jnp.concatenate([
+        f32(self._feat(sdet, ssto)), sgoalr], -1))
+    wtau = seg(tr['tau'])
+    wrew = seg(tr['wrew'])
+    wdisc = (self.gamma ** wtau) * seg(tr['con'])
+    self.wval(wfeat[:, :1], 2)  # init params before the slow copy reads them
+    wv = f32(self.wslow(wfeat, 2).pred())
+    wret = lambda_return(wrew, wdisc, wv, lam)
+    wpol = self.wkr(wfeat[:, :W], 2)
+    wlogp = (wpol['len'].logp(sg(seg(tr['wlen']))) +
+             wpol['code'].logp(sg(seg(tr['wcode']))))
+    _, wscale = self.wretnorm(wret, training)
+    wadv = (wret - wv[:, :W]) / wscale
+    went = wpol['len'].entropy() + wpol['code'].entropy()
+    losses['wkr_pol'] = -(wlogp * sg(wadv) + float(jc.wkr_ent) * went)
+    wvl = self.wval(wfeat[:, :W], 2).loss(sg(wret))
+    losses['wkr_val'] = wvl
+    metrics.update({
+        'wkr/rew': wrew.mean(), 'wkr/ret': wret.mean(),
+        'wkr/end_cos': wrew[:, -1].mean(), 'wkr/ent': went.mean(),
+        'wkr/tau_mean': wtau.mean(), 'wkr/scale': wscale,
+        'wkr/tau_std': wtau.std()})
+
+    # ----- Manager: H steps, each a chain of W jumps.
+    gsum = jnp.cumsum(jnp.concatenate([
+        jnp.zeros_like(tr['tau'][:, :1]), tr['tau']], 1), 1)  # [N, J+1]
+    tstart = gsum[:, :J].reshape((N, H, W))
+    t0 = gsum[:, ::W][:, :H]  # [N, H]
+    within = tstart - t0[..., None]
+    conc = jnp.cumprod(jnp.concatenate([
+        jnp.ones_like(tr['con'][:, :1]), tr['con'][:, :-1]], 1), 1)
+    rew = tr['rew'].reshape((N, H, W))
+    concw = tr['con'].reshape((N, H, W))
+    concum = jnp.cumprod(jnp.concatenate([
+        jnp.ones_like(concw[..., :1]), concw[..., :-1]], -1), -1)
+    R = (self.gamma ** within * concum * rew).sum(-1)
+    E = (tr['expl'] * tr['tau']).reshape((N, H, W)).sum(-1)
+    mtau = tr['tau'].reshape((N, H, W)).sum(-1)
+    mcon = concw.prod(-1)
+    mdisc = (self.gamma ** mtau) * mcon
+    mdet = alld[:, ::W]  # [N, H+1, D]
+    msto = alls[:, ::W]
+    mfeat = self._feat(mdet, msto)
+    self.mval(mfeat[:, :1], 2)
+    mv = f32(self.mslow(mfeat, 2).pred())
+    mret = lambda_return(R, mdisc, mv, lam)
+    # Exploration return uses the same critic shape; kept separate.
+    ev = jnp.zeros_like(mv)
+    eret = lambda_return(E, mdisc, ev, lam)
+    _, mscale = self.mretnorm(mret, training)
+    _, escale = self.eretnorm(eret, training)
+    madv = (mret - mv[:, :H]) / mscale + float(jc.expl_w) * eret / escale
+    mpol = self.mgr(mfeat[:, :H], 2)
+    mcode = tr['gcode'][:, ::W]
+    mlogp = mpol['goal'].logp(sg(mcode))
+    ment = mpol['goal'].entropy()
+    losses['mgr_pol'] = -(mlogp * sg(madv) + float(jc.mgr_ent) * ment)
+    losses['mgr_val'] = self.mval(mfeat[:, :H], 2).loss(sg(mret))
+    metrics.update({
+        'mgr/R': R.mean(), 'mgr/ret': mret.mean(), 'mgr/expl': E.mean(),
+        'mgr/ent': ment.mean(), 'mgr/tau': mtau.mean(), 'mgr/scale': mscale,
+        'mgr/horizon_covered': gsum[:, -1].mean()})
+    # Reshape all imagination losses to [B, T]-compatible means.
+    losses = {k: v.reshape((N, -1)).mean(-1).reshape((B, T))
+              for k, v in losses.items()}
+    return losses, metrics
+
+  def report(self, carry, data):
+    return carry, {}
+
+  def _apply_replay_context(self, carry, data):
+    (enc_carry, dyn_carry, dec_carry, prevact) = carry
+    carry = (enc_carry, dyn_carry, dec_carry)
+    stepid = data['stepid']
+    obs = {k: data[k] for k in self.obs_space}
+    prepend = lambda x, y: jnp.concatenate([x[:, None], y[:, :-1]], 1)
+    prevact = {k: prepend(prevact[k], data[k]) for k in self.act_space}
+    if not self.config.replay_context:
+      return carry, obs, prevact, stepid
+    K = self.config.replay_context
+    nested = elements.tree.nestdict(data)
+    entries = [nested.get(k, {}) for k in ('enc', 'dyn', 'dec')]
+    lhs = lambda xs: jax.tree.map(lambda x: x[:, :K], xs)
+    rhs = lambda xs: jax.tree.map(lambda x: x[:, K:], xs)
+    rep_carry = (
+        self.enc.truncate(lhs(entries[0]), enc_carry),
+        self.dyn.truncate(lhs(entries[1]), dyn_carry),
+        self.dec.truncate(lhs(entries[2]), dec_carry))
+    rep_obs = {k: rhs(data[k]) for k in self.obs_space}
+    rep_prevact = {k: data[k][:, K - 1: -1] for k in self.act_space}
+    rep_stepid = rhs(stepid)
+    first_chunk = (data['consec'][:, 0] == 0)
+    carry, obs, prevact, stepid = jax.tree.map(
+        lambda normal, replay: nn.where(first_chunk, replay, normal),
+        (carry, rhs(obs), rhs(prevact), rhs(stepid)),
+        (rep_carry, rep_obs, rep_prevact, rep_stepid))
+    return carry, obs, prevact, stepid
+
+  def _make_opt(
+      self, lr=4e-5, agc=0.3, eps=1e-20, beta1=0.9, beta2=0.999,
+      momentum=True, nesterov=False, wd=0.0, wdregex=r'/kernel$',
+      schedule='const', warmup=1000, anneal=0):
+    chain = []
+    chain.append(embodied.jax.opt.clip_by_agc(agc))
+    chain.append(embodied.jax.opt.scale_by_rms(beta2, eps))
+    chain.append(embodied.jax.opt.scale_by_momentum(beta1, nesterov))
+    if wd:
+      pattern = re.compile(wdregex)
+      wdmask = lambda params: {k: bool(pattern.search(k)) for k in params}
+      chain.append(optax.add_decayed_weights(wd, wdmask))
+    sched = optax.constant_schedule(lr)
+    if warmup:
+      ramp = optax.linear_schedule(0.0, lr, warmup)
+      sched = optax.join_schedules([ramp, sched], [warmup])
+    chain.append(optax.scale_by_learning_rate(sched))
+    return optax.chain(*chain)

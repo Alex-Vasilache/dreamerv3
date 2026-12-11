@@ -127,6 +127,27 @@ defaults:
     profiler: False
 
   agent:
+    # Which agent class: hrl (dreamerv3/agent.py) or jumpy (dreamerv3/jumpy.py).
+    impl: hrl
+    # Variable-time macro-action agent (dreamerv3/jumpy.py). Times in base units.
+    jumpy:
+      dt: 1.0
+      tau_lo: 0.25
+      tau_hi: 32.0
+      dct: 8
+      horizon: 100
+      window: 64
+      pairs: 32
+      mgr_steps: 8
+      wkr_jumps: 4
+      lam: 0.95
+      wkr_ent: 3e-4
+      mgr_ent: 1e-3
+      expl_w: 0.1
+      goal_shape: [8, 8]
+      jump_mlp: {layers: 2, units: 512}
+      goal_mlp: {layers: 2, units: 256}
+      loss_scales: {jump_kl: 1.0, jump_h: 1.0, jump_rew: 1.0, jump_con: 1.0, goal_rec: 1.0, goal_kl: 1.0, her: 0.1, wkr_pol: 1.0, wkr_val: 1.0, mgr_pol: 1.0, mgr_val: 1.0}
     loss_scales: {rec: 1.0, rew: 1.0, con: 1.0, dyn: 1.0, rep: 0.1, policy: 1.0, value: 1.0, repval: 0.3, goal_autoencoder: 1.0, goal_duration_prior: 1.0, goal_soft_reuse: 1.0}
     # Three independent optimizers (Director-style): the world model + heads, the
     # goal autoencoder (VAE), and the actor-critic (manager + worker actors/critics).
@@ -2434,3 +2455,29 @@ rate4:
   env.pinpad.rate: 4
   run: {steps: 6e6, train_ratio: 16}
   agent.horizon: 400
+
+# Jumpy agent arm (dreamerv3/jumpy.py). Same model size, batch size, lr and
+# updates per physical second as the recipe; batch_length covers 2 x the
+# longest jump (tau_hi = 32 base units) so the no-grad pass has room.
+jumpy:
+  agent.impl: jumpy
+  .*\.rssm: {deter: 1024, hidden: 128, classes: 8}
+  .*\.depth: 8
+  .*\.units: 128
+  batch_size: 16
+  agent.opt: {lr: 1e-4, agc: 0.3, eps: 1e-20, beta1: 0.9, beta2: 0.999, momentum: True, wd: 1e-2, schedule: const, warmup: 1000, anneal: 0}
+jrate1:
+  env.pinpad.rate: 1
+  agent.jumpy.dt: 1.0
+  batch_length: 64
+  run: {steps: 1.5e6, train_ratio: 64}
+jrate2:
+  env.pinpad.rate: 2
+  agent.jumpy.dt: 0.5
+  batch_length: 128
+  run: {steps: 3e6, train_ratio: 64}
+jrate4:
+  env.pinpad.rate: 4
+  agent.jumpy.dt: 0.25
+  batch_length: 256
+  run: {steps: 6e6, train_ratio: 64}
