@@ -518,6 +518,10 @@ class JumpyAgent(embodied.jax.Agent):
 
     # --- Jump pairs from the no-grad states of the full sequence.
     jl, jm = self._jump_loss(ng, fobs, fprev)
+    if int(self.jc.get('chain', 0)) > 1:
+      cl, cm = self._chain_loss(ng, fobs, fprev)
+      jl.update(cl)
+      jm.update(cm)
     losses.update(jl)
     metrics.update(jm)
 
@@ -549,6 +553,54 @@ class JumpyAgent(embodied.jax.Agent):
       total = total + v.mean() * self.scales[k]
     outs = {}
     return total, (outs, metrics)
+
+  def _chain_loss(self, ng, obs, prevact):
+    """K chained jumps of one duration from a real start, each predicted
+    from the previous PREDICTED state, matched to the real state at its end.
+    Single-jump training alone lets imagined chains drift (12-13 h1368)."""
+    jc = self.jc
+    B, L = obs['is_first'].shape
+    K, P = int(jc.chain), int(jc.chain_pairs)
+    dmax = max(1, min(self.dmax, (L - 1) // K))
+    u = jax.random.uniform(nj.seed(), (B, P))
+    dur = jnp.clip(jnp.floor(jnp.exp(u * jnp.log(dmax + 1.0))), 1, dmax)
+    dur = dur.astype(i32)
+    v = jax.random.uniform(nj.seed(), (B, P))
+    span = K * dur
+    start = jnp.clip(jnp.floor(v * f32(L - span)).astype(i32), 0, L - 1 - span)
+    bidx = jnp.arange(B)[:, None, None]
+    g = lambda x, t: x[jnp.arange(B)[:, None], t]
+    offs = jnp.arange(1, dmax + 1)
+    h, z = f32(g(ng['deter'], start)), f32(g(ng['stoch'], start))
+    alive = jnp.ones((B, P), f32)
+    hl_tot, kl_tot, n_tot = 0.0, 0.0, 0.0
+    metrics = {}
+    for i in range(K):
+      t0 = start + i * dur
+      idx = jnp.clip(t0[..., None] + offs, 0, L - 1)  # [B, P, Dm]
+      inwin = offs <= dur[..., None]
+      isf = (obs['is_first'][bidx, idx] & inwin).any(-1)
+      alive = alive * (1 - f32(isf))
+      avec = self._actvec({k: x[bidx, idx] for k, x in prevact.items()})
+      code = self.encode_macro(avec.reshape((B * P, dmax, -1)),
+                               dur.reshape(-1)).reshape((B, P, -1))
+      macro = self._macro_in(code, f32(dur) * self.dt)
+      hp, lp = self.jump_predict(h, z, macro)
+      t1 = t0 + dur
+      post = self._zdist(sg(g(ng['logit'], t1)))
+      kl = post.kl(self._zdist(lp))
+      kl_c = jnp.maximum(kl, float(self.config.dyn.rssm.free_nats))
+      hmse = ((hp - sg(f32(g(ng['deter'], t1)))) ** 2).mean(-1)
+      hl_tot = hl_tot + hmse * alive
+      kl_tot = kl_tot + kl_c * alive
+      n_tot = n_tot + alive
+      metrics[f'chain/hmse_{i}'] = (hmse * alive).sum() / jnp.maximum(alive.sum(), 1)
+      metrics[f'chain/kl_{i}'] = (kl * alive).sum() / jnp.maximum(alive.sum(), 1)
+      h = hp
+      z = sg(self._zdist(lp).sample(nj.seed()))
+    norm = float(K)
+    losses = {'jump_chain': (hl_tot + kl_tot) / norm}
+    return losses, metrics
 
   def _jump_loss(self, ng, obs, prevact):
     jc = self.jc
