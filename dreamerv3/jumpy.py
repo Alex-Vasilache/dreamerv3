@@ -574,6 +574,12 @@ class JumpyAgent(embodied.jax.Agent):
       metrics[f'jump/hmse_{lo}_{int(min(hi, 999))}'] = (hmse * m).sum() / n
     metrics['jump/dur_mean'] = (tau * valid).sum() / jnp.maximum(valid.sum(), 1)
     metrics['jump/R_mean'] = R.mean()
+    # Does the jump depend on the macro? Same starts, macros shuffled across
+    # pairs: change in prediction relative to the predicted move itself.
+    hps, _ = self.jump_predict(h0, z0, sg(jnp.roll(macro, 1, 1)))
+    move = jnp.abs(sg(hp) - f32(h0)).mean()
+    metrics['jump/macro_sens'] = jnp.abs(sg(hps) - sg(hp)).mean() / (move + 1e-8)
+    metrics['jump/true_move'] = jnp.abs(sg(h1) - f32(h0)).mean()
     # HER for the worker: from s_t, reaching s_{t+D} is done by this macro.
     if self.scales.get('her', 0):
       goal = sg(self.goal_decode(self.genc(nn.cast(h1), 2).pred()))
