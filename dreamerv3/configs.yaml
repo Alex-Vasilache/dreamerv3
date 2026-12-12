@@ -2527,6 +2527,8 @@ jroll:
   agent.jumpy.roll: True
   agent.jumpy.tau_hi: 8.0
   agent.jumpy.wkr_jumps: 2
+jtaulo1:
+  agent.jumpy.tau_lo: 1.0
 jchain:
   agent.jumpy.chain: 8
   agent.jumpy.loss_scales.jump_chain: 1.0
