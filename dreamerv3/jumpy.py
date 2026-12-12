@@ -305,6 +305,18 @@ class JumpyAgent(embodied.jax.Agent):
     tau = jnp.maximum(f32(dur) * self.dt, 1e-6)
     return jnp.clip(2 * (jnp.log(tau) - lo) / (hi - lo) - 1, -1, 1)
 
+  def realize(self, code, dur):
+    """Project a code onto the macros the env can execute: decode every step
+    (argmax for discrete actions, clip for continuous) and re-encode. The jump
+    model only ever sees realizable codes, so the worker cannot drive it off
+    the data with codes no action sequence produces (h1318: imagined reward
+    1.9/goal vs 0.003 real)."""
+    Dm = self.dmax
+    dec = jax.vmap(lambda j: self.decode_step(
+        code, dur, jnp.full_like(dur, j)))(jnp.arange(Dm))
+    avec = self._actvec(jax.tree.map(lambda x: jnp.swapaxes(x, 0, 1), dec))
+    return self.encode_macro(avec, dur)
+
   def _macro_in(self, code, tau):
     lo, hi = math.log(self.tau_lo), math.log(self.tau_hi)
     ell = 2 * (jnp.log(jnp.maximum(tau, 1e-6)) - lo) / (hi - lo) - 1
@@ -612,8 +624,8 @@ class JumpyAgent(embodied.jax.Agent):
       win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
       wact = sample(self.wkr(win, 1))
       wact = sg(jax.tree.map(f32, wact))
-      _, tau = self._len2dur(wact['len'][:, 0])
-      macro = self._macro_in(wact['code'], tau)
+      dur, tau = self._len2dur(wact['len'][:, 0])
+      macro = self._macro_in(sg(self.realize(wact['code'], dur)), tau)
       h1, z1, rew, con = self.jump_step(deter, stoch, macro)
       h1, z1 = sg(h1), sg(z1)
       wrew = cosine_max(goal, h1)
