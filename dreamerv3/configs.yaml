@@ -2510,3 +2510,5 @@ jtau1:
   agent.jumpy.tau_hi: 1.0
 jtau4:
   agent.jumpy.tau_hi: 4.0
+jent4:
+  agent.jumpy.wkr_ent: 3e-4
