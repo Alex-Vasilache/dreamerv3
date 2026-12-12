@@ -537,7 +537,7 @@ class JumpyAgent(embodied.jax.Agent):
     metrics['goal/self_cos'] = cosine_max(sg(self.goal_decode(gmode)), gd).mean()
 
     # --- Imagination: mgr_steps goals x wkr_jumps jumps.
-    il, im = self._imagine_loss(repfeat, training)
+    il, im = self._imagine_loss(repfeat, training, obs)
     losses.update(il)
     metrics.update(im)
 
@@ -648,7 +648,7 @@ class JumpyAgent(embodied.jax.Agent):
       metrics['her/logp'] = logp.mean()
     return losses, metrics
 
-  def _imagine_loss(self, repfeat, training):
+  def _imagine_loss(self, repfeat, training, robs=None):
     jc = self.jc
     H, W = int(jc.mgr_steps), int(jc.wkr_jumps)
     B, T = repfeat['deter'].shape[:2]
@@ -718,6 +718,24 @@ class JumpyAgent(embodied.jax.Agent):
     losses['wkr_pol'] = -(wlogp * sg(wadv) + float(jc.wkr_ent) * went)
     wvl = self.wval(wfeat[:, :W], 2).loss(sg(wret))
     losses['wkr_val'] = wvl
+    # Replay value loss (DreamerV3's repval): in flat mode the worker critic
+    # is the task value, so also fit it to lambda-returns of the real reward
+    # along the replay window. This is how DV3 spreads a rare reward before
+    # imagination ever reaches it.
+    if self.flat and self.scales.get('wkr_repval', 0) and robs is not None:
+      rd = sg(f32(repfeat['deter']))
+      rs = sg(f32(repfeat['stoch']))
+      rfeat = nn.cast(jnp.concatenate([
+          f32(self._feat(rd, rs)), jnp.zeros((B, T, self.deter), f32)], -1))
+      rv = f32(self.wslow(rfeat, 2).pred())  # [B, T]
+      nxt_first = f32(robs['is_first'][:, 1:])
+      rrew = f32(robs['reward'][:, 1:]) * (1 - nxt_first)
+      rdisc = (self.gamma ** self.dt) * (
+          1 - f32(robs['is_terminal'][:, 1:])) * (1 - nxt_first)
+      rret = lambda_return(rrew, rdisc, rv, lam)  # [B, T-1]
+      losses['wkr_repval'] = self.wval(rfeat[:, :-1], 2).loss(sg(rret))
+      metrics['wkr/repval_ret'] = rret.mean()
+      metrics['wkr/repval_ret_max'] = rret.max()
     metrics.update({
         'wkr/rew': wrew.mean(), 'wkr/ret': wret.mean(),
         'wkr/end_cos': wrew[:, -1].mean(), 'wkr/ent': went.mean(),
