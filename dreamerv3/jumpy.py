@@ -733,7 +733,10 @@ class JumpyAgent(embodied.jax.Agent):
       rdisc = (self.gamma ** self.dt) * (
           1 - f32(robs['is_terminal'][:, 1:])) * (1 - nxt_first)
       rret = lambda_return(rrew, rdisc, rv, lam)  # [B, T-1]
-      losses['wkr_repval'] = self.wval(rfeat[:, :-1], 2).loss(sg(rret))
+      rvl = self.wval(rfeat[:, :-1], 2).loss(sg(rret))  # [B, T-1]
+      # Pad to [B, T] (zero for the last step) like the other losses.
+      losses['wkr_repval'] = jnp.concatenate(
+          [rvl, jnp.zeros_like(rvl[:, :1])], 1) * (T / (T - 1))
       metrics['wkr/repval_ret'] = rret.mean()
       metrics['wkr/repval_ret_max'] = rret.max()
     metrics.update({
