@@ -141,6 +141,7 @@ defaults:
       mgr_steps: 8
       wkr_jumps: 4
       macro: dct
+      flat: False
       lam: 0.95
       wkr_ent: 3e-4
       mgr_ent: 1e-3
@@ -2496,3 +2497,11 @@ srate2:
   agent: {goal_duration_fixed: 16, imag_length: 32}
 srate4:
   agent: {goal_duration_fixed: 32, imag_length: 64}
+
+# Flat jumpy (12-12 diagnostic): no manager/goals; repeat-action macros trained
+# on predicted task reward. Tests the variable-time jump model by itself.
+jflat:
+  agent.jumpy.flat: True
+  agent.jumpy.loss_scales.mgr_pol: 0.0
+  agent.jumpy.loss_scales.mgr_val: 0.0
+  agent.jumpy.loss_scales.her: 0.0

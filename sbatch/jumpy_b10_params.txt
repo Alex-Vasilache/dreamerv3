@@ -1,0 +1,6 @@
+jumpy pinpad_four 0 h1357 jrepeat jflat jrate1
+jumpy pinpad_four 0 h1358 jrepeat jflat jrate4
+jumpy pinpad_four 0 h1359 jrepeat jflat jrate2
+jumpy pinpad_four 1 h1360 jrepeat jflat jrate1
+jumpy pinpad_four 1 h1361 jrepeat jflat jrate4
+jumpy pinpad_four 1 h1362 jrepeat jflat jrate2

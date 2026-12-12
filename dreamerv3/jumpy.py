@@ -147,6 +147,9 @@ class JumpyAgent(embodied.jax.Agent):
     # exactly the constant-action subset of the same code (12-12: the 40-dim
     # continuous code + argmax gave the pin pad worker no usable gradient).
     self.repeat = jc.get('macro', 'dct') == 'repeat'
+    # flat: no goals; the macro policy is trained on the jump model's task
+    # reward with gamma^tau discounting (diagnostic for the jump model alone).
+    self.flat = bool(jc.get('flat', False))
     if self.repeat:
       assert len(self.akeys) == 1 and self.act_space[self.akeys[0]].discrete
       self.wkey = 'act'
@@ -412,6 +415,8 @@ class JumpyAgent(embodied.jax.Agent):
 
     gcode = sample(self.mgr(fin, bdims=1))['goal']
     goal = jnp.where(need_goal[:, None], self.goal_decode(gcode), hrl['goal'])
+    if self.flat:
+      goal = jnp.zeros_like(goal)
     win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
     wact = sample(self.wkr(win, bdims=1))
     dur_new, _ = self._len2dur(wact['len'][:, 0])
@@ -653,6 +658,8 @@ class JumpyAgent(embodied.jax.Agent):
       isnew = (j % W) == 0
       gcode = jnp.where(isnew, newcode, gcode)
       goal = jnp.where(isnew, sg(self.goal_decode(newcode)), goal)
+      if self.flat:
+        goal = jnp.zeros_like(goal)
       win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
       wact = sample(self.wkr(win, 1))
       wact = sg(jax.tree.map(f32, wact))
@@ -661,7 +668,7 @@ class JumpyAgent(embodied.jax.Agent):
           sg(self.realize(self._wcode(wact, dur), dur)), tau)
       h1, z1, rew, con = self.jump_step(deter, stoch, macro)
       h1, z1 = sg(h1), sg(z1)
-      wrew = cosine_max(goal, h1)
+      wrew = rew if self.flat else cosine_max(goal, h1)
       expl = self.goal_expl(h1)
       outs = dict(deter=deter, stoch=stoch, goal=goal, gcode=gcode,
                   wlen=wact['len'], wcode=wact[self.wkey], tau=tau,
