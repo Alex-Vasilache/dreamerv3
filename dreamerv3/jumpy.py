@@ -153,6 +153,7 @@ class JumpyAgent(embodied.jax.Agent):
     # Diagnostic: read imagined reward from the RSSM's one-step reward head
     # at the jump's end state instead of the jump readout (exact for tau=1).
     self.rew_rssm = bool(jc.get('rew_rssm', False))
+    self.img_rssm = bool(jc.get('img_rssm', False))
     if self.repeat:
       assert len(self.akeys) == 1 and self.act_space[self.akeys[0]].discrete
       self.wkey = 'act'
@@ -672,7 +673,19 @@ class JumpyAgent(embodied.jax.Agent):
       dur, tau = self._len2dur(wact['len'][:, 0])
       macro = self._macro_in(
           sg(self.realize(self._wcode(wact, dur), dur)), tau)
-      h1, z1, rew, con = self.jump_step(deter, stoch, macro)
+      if self.img_rssm:
+        # Diagnostic (repeat macros, tau = 1 only): step the RSSM itself,
+        # i.e. exactly DreamerV3's imagination, instead of the jump model.
+        aint = jnp.argmax(wact['act'], -1).astype(i32)
+        c1, (f1, _) = self.dyn.imagine(
+            nn.cast(dict(deter=deter, stoch=stoch)),
+            {self.akeys[0]: aint}, 1, training, single=True)
+        h1, z1 = f32(f1['deter']), f32(f1['stoch'])
+        inp1 = self.feat2tensor(dict(deter=h1, stoch=z1))
+        rew = f32(self.rew(inp1, 1).pred())
+        con = f32(self.con(inp1, 1).prob(1))
+      else:
+        h1, z1, rew, con = self.jump_step(deter, stoch, macro)
       h1, z1 = sg(h1), sg(z1)
       wrew = rew if self.flat else cosine_max(goal, h1)
       expl = self.goal_expl(h1)

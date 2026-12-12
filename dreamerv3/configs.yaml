@@ -143,6 +143,7 @@ defaults:
       macro: dct
       flat: False
       rew_rssm: False
+      img_rssm: False
       lam: 0.95
       wkr_ent: 3e-4
       mgr_ent: 1e-3
@@ -2517,3 +2518,5 @@ jrewrssm:
   agent.jumpy.rew_rssm: True
 jrepval:
   agent.jumpy.loss_scales.wkr_repval: 0.3
+jimgrssm:
+  agent.jumpy.img_rssm: True
