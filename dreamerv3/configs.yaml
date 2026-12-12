@@ -2487,3 +2487,12 @@ jrate4:
 jrepeat:
   agent.jumpy.macro: repeat
   agent.jumpy.wkr_ent: 3e-3
+
+# Seconds-scaled baseline (12-12): rate{n} plus goal length and imagination
+# length scaled by n, so a goal lasts the same physical time (8 base steps)
+# at every rate. Layer after rate{n}. Tests whether scaling time alone fixes
+# the fixed-step hierarchy at 4x.
+srate2:
+  agent: {goal_duration_fixed: 16, imag_length: 32}
+srate4:
+  agent: {goal_duration_fixed: 32, imag_length: 64}

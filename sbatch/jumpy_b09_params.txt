@@ -1,0 +1,3 @@
+director pinpad_four 0 h1354 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch rate4 srate4
+director pinpad_four 1 h1355 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch rate4 srate4
+director pinpad_four 2 h1356 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch rate4 srate4
