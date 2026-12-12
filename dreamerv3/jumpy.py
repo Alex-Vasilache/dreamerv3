@@ -142,12 +142,25 @@ class JumpyAgent(embodied.jax.Agent):
     # Manager over goal codes, worker over macro actions.
     self.mgr = embodied.jax.MLPHead(
         {'goal': gspace}, {'goal': 'onehot'}, **config.policy, name='mgr')
-    wspace = {
-        'len': elements.Space(np.float32, (1,), -1, 1),
-        'code': elements.Space(np.float32, (self.codedim,), -1, 1)}
-    self.wkr = embodied.jax.MLPHead(
-        wspace, {'len': 'bounded_normal', 'code': 'bounded_normal'},
-        **config.policy, name='wkr')
+    # macro 'dct': worker emits the M x A cosine code (continuous control).
+    # macro 'repeat': worker picks one discrete action held for the jump;
+    # exactly the constant-action subset of the same code (12-12: the 40-dim
+    # continuous code + argmax gave the pin pad worker no usable gradient).
+    self.repeat = jc.get('macro', 'dct') == 'repeat'
+    if self.repeat:
+      assert len(self.akeys) == 1 and self.act_space[self.akeys[0]].discrete
+      self.wkey = 'act'
+      wspace = {
+          'len': elements.Space(np.float32, (1,), -1, 1),
+          'act': elements.Space(np.float32, (self.A,), 0, 1)}
+      wout = {'len': 'bounded_normal', 'act': 'onehot'}
+    else:
+      self.wkey = 'code'
+      wspace = {
+          'len': elements.Space(np.float32, (1,), -1, 1),
+          'code': elements.Space(np.float32, (self.codedim,), -1, 1)}
+      wout = {'len': 'bounded_normal', 'code': 'bounded_normal'}
+    self.wkr = embodied.jax.MLPHead(wspace, wout, **config.policy, name='wkr')
     self.mval = embodied.jax.MLPHead(scalar, **config.value, name='mval')
     self.wval = embodied.jax.MLPHead(scalar, **config.value, name='wval')
     self.mslow = embodied.jax.SlowModel(
@@ -305,6 +318,14 @@ class JumpyAgent(embodied.jax.Agent):
     tau = jnp.maximum(f32(dur) * self.dt, 1e-6)
     return jnp.clip(2 * (jnp.log(tau) - lo) / (hi - lo) - 1, -1, 1)
 
+  def _wcode(self, wact, dur):
+    """Worker sample -> macro code [N, M*A]."""
+    if not self.repeat:
+      return f32(wact['code'])
+    a = f32(wact['act'])
+    avec = jnp.repeat(a[:, None], self.dmax, 1)
+    return self.encode_macro(avec, dur)
+
   def realize(self, code, dur):
     """Project a code onto the macros the env can execute: decode every step
     (argmax for discrete actions, clip for continuous) and re-encode. The jump
@@ -394,7 +415,8 @@ class JumpyAgent(embodied.jax.Agent):
     win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
     wact = sample(self.wkr(win, bdims=1))
     dur_new, _ = self._len2dur(wact['len'][:, 0])
-    code = jnp.where(need_jump[:, None], f32(wact['code']), hrl['code'])
+    code = jnp.where(need_jump[:, None], self._wcode(wact, dur_new),
+                     hrl['code'])
     dur = jnp.where(need_jump, dur_new, hrl['dur'])
     step = jnp.where(need_jump, 0, hrl['step'])
     jumps = jnp.where(need_goal, 1, jnp.where(need_jump, hrl['jumps'] + 1,
@@ -599,9 +621,19 @@ class JumpyAgent(embodied.jax.Agent):
           f32(h0), self._stoch_flat(z0), goal], -1))
       pol = self.wkr(win, 2)
       tlen = self._dur2len(dur)[..., None] * 0.999
-      logp = (pol['len'].logp(sg(tlen)) +
-              pol['code'].logp(sg(jnp.clip(code, -0.999, 0.999))))
-      losses['her'] = -logp * valid / (self.codedim + 1)
+      if self.repeat:
+        lead = code.shape[:-1]
+        a0 = self.decode_step(
+            code.reshape((-1, code.shape[-1])), dur.reshape(-1),
+            jnp.zeros((int(np.prod(lead)),), i32))[self.akeys[0]]
+        tact = jax.nn.one_hot(a0.reshape(lead), self.A, dtype=f32)
+        logp = pol['len'].logp(sg(tlen)) + pol['act'].logp(sg(tact))
+        norm = 2.0
+      else:
+        logp = (pol['len'].logp(sg(tlen)) +
+                pol['code'].logp(sg(jnp.clip(code, -0.999, 0.999))))
+        norm = self.codedim + 1.0
+      losses['her'] = -logp * valid / norm
       metrics['her/logp'] = logp.mean()
     return losses, metrics
 
@@ -625,13 +657,14 @@ class JumpyAgent(embodied.jax.Agent):
       wact = sample(self.wkr(win, 1))
       wact = sg(jax.tree.map(f32, wact))
       dur, tau = self._len2dur(wact['len'][:, 0])
-      macro = self._macro_in(sg(self.realize(wact['code'], dur)), tau)
+      macro = self._macro_in(
+          sg(self.realize(self._wcode(wact, dur), dur)), tau)
       h1, z1, rew, con = self.jump_step(deter, stoch, macro)
       h1, z1 = sg(h1), sg(z1)
       wrew = cosine_max(goal, h1)
       expl = self.goal_expl(h1)
       outs = dict(deter=deter, stoch=stoch, goal=goal, gcode=gcode,
-                  wlen=wact['len'], wcode=wact['code'], tau=tau,
+                  wlen=wact['len'], wcode=wact[self.wkey], tau=tau,
                   rew=sg(rew), con=sg(con), wrew=sg(wrew), expl=sg(expl))
       return (h1, z1, goal, gcode), outs
 
@@ -665,10 +698,10 @@ class JumpyAgent(embodied.jax.Agent):
     wret = lambda_return(wrew, wdisc, wv, lam)
     wpol = self.wkr(wfeat[:, :W], 2)
     wlogp = (wpol['len'].logp(sg(seg(tr['wlen']))) +
-             wpol['code'].logp(sg(seg(tr['wcode']))))
+             wpol[self.wkey].logp(sg(seg(tr['wcode']))))
     _, wscale = self.wretnorm(wret, training)
     wadv = (wret - wv[:, :W]) / wscale
-    went = wpol['len'].entropy() + wpol['code'].entropy()
+    went = wpol['len'].entropy() + wpol[self.wkey].entropy()
     losses['wkr_pol'] = -(wlogp * sg(wadv) + float(jc.wkr_ent) * went)
     wvl = self.wval(wfeat[:, :W], 2).loss(sg(wret))
     losses['wkr_val'] = wvl

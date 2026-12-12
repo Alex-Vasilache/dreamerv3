@@ -140,6 +140,7 @@ defaults:
       pairs: 32
       mgr_steps: 8
       wkr_jumps: 4
+      macro: dct
       lam: 0.95
       wkr_ent: 3e-4
       mgr_ent: 1e-3
@@ -2482,3 +2483,6 @@ jrate4:
   agent.jumpy.dt: 0.25
   batch_length: 256
   run: {steps: 6e6, train_ratio: 64}
+
+jrepeat:
+  agent.jumpy.macro: repeat
