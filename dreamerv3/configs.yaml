@@ -144,6 +144,7 @@ defaults:
       flat: False
       rew_rssm: False
       img_rssm: False
+      roll: False
       chain: 0
       chain_pairs: 8
       lam: 0.95
@@ -2522,6 +2523,10 @@ jrepval:
   agent.jumpy.loss_scales.wkr_repval: 0.3
 jimgrssm:
   agent.jumpy.img_rssm: True
+jroll:
+  agent.jumpy.roll: True
+  agent.jumpy.tau_hi: 8.0
+  agent.jumpy.wkr_jumps: 2
 jchain:
   agent.jumpy.chain: 8
   agent.jumpy.loss_scales.jump_chain: 1.0

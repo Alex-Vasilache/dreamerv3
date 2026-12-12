@@ -154,6 +154,7 @@ class JumpyAgent(embodied.jax.Agent):
     # at the jump's end state instead of the jump readout (exact for tau=1).
     self.rew_rssm = bool(jc.get('rew_rssm', False))
     self.img_rssm = bool(jc.get('img_rssm', False))
+    self.roll = bool(jc.get('roll', False))
     if self.repeat:
       assert len(self.akeys) == 1 and self.act_space[self.akeys[0]].discrete
       self.wkey = 'act'
@@ -725,7 +726,33 @@ class JumpyAgent(embodied.jax.Agent):
       dur, tau = self._len2dur(wact['len'][:, 0])
       macro = self._macro_in(
           sg(self.realize(self._wcode(wact, dur), dur)), tau)
-      if self.img_rssm:
+      if self.roll:
+        # Macro executed inside the RSSM: dur base-rate steps of the held
+        # action, reward summed with per-step discount, state frozen after
+        # dur (fixed dmax-step loop, masked). No jump model in imagination.
+        aint = jnp.argmax(wact['act'], -1).astype(i32)
+        gstep = self.gamma ** self.dt
+        def inner(c, j):
+          h, z, acc, cont = c
+          _, (f, _) = self.dyn.imagine(
+              nn.cast(dict(deter=h, stoch=z)),
+              {self.akeys[0]: aint}, 1, training, single=True)
+          hn, zn = f32(f['deter']), f32(f['stoch'])
+          inp = self.feat2tensor(dict(deter=hn, stoch=zn))
+          r = f32(self.rew(inp, 1).pred())
+          cn = f32(self.con(inp, 1).prob(1))
+          live = f32(j < dur)
+          acc = acc + live * cont * (gstep ** f32(j)) * r
+          cont = cont * (live * cn + (1 - live))
+          h = jnp.where(live[:, None] > 0, hn, h)
+          z = jnp.where(live[:, None, None] > 0, zn, z)
+          return (h, z, acc, cont), None
+        n0 = deter.shape[0]
+        (h1, z1, rew, con), _ = nj.scan(
+            inner, (f32(deter), f32(stoch), jnp.zeros((n0,), f32),
+                    jnp.ones((n0,), f32)),
+            jnp.arange(self.dmax), axis=0)
+      elif self.img_rssm:
         # Diagnostic (repeat macros, tau = 1 only): step the RSSM itself,
         # i.e. exactly DreamerV3's imagination, instead of the jump model.
         aint = jnp.argmax(wact['act'], -1).astype(i32)

@@ -1,0 +1,3 @@
+jumpy pinpad_four 0 h1374 jrepeat jflat jrate1 jent4 jrepval jroll
+jumpy pinpad_four 0 h1375 jrepeat jflat jrate4 jent4 jrepval jroll
+jumpy pinpad_four 0 h1376 jrepeat jflat jrate2 jent4 jrepval jroll
