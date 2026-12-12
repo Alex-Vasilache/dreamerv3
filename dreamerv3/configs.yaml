@@ -142,6 +142,7 @@ defaults:
       wkr_jumps: 4
       macro: dct
       flat: False
+      rew_rssm: False
       lam: 0.95
       wkr_ent: 3e-4
       mgr_ent: 1e-3
@@ -2512,3 +2513,5 @@ jtau4:
   agent.jumpy.tau_hi: 4.0
 jent4:
   agent.jumpy.wkr_ent: 3e-4
+jrewrssm:
+  agent.jumpy.rew_rssm: True

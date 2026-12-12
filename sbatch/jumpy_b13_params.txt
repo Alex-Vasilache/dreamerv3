@@ -1,0 +1,1 @@
+jumpy pinpad_four 0 h1367 jrepeat jflat jrate1 jtau1 jent4 jrewrssm

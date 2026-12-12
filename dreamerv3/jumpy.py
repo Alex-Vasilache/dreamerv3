@@ -150,6 +150,9 @@ class JumpyAgent(embodied.jax.Agent):
     # flat: no goals; the macro policy is trained on the jump model's task
     # reward with gamma^tau discounting (diagnostic for the jump model alone).
     self.flat = bool(jc.get('flat', False))
+    # Diagnostic: read imagined reward from the RSSM's one-step reward head
+    # at the jump's end state instead of the jump readout (exact for tau=1).
+    self.rew_rssm = bool(jc.get('rew_rssm', False))
     if self.repeat:
       assert len(self.akeys) == 1 and self.act_space[self.akeys[0]].discrete
       self.wkey = 'act'
@@ -369,7 +372,10 @@ class JumpyAgent(embodied.jax.Agent):
     h, logit = self.jump_predict(deter, stoch, macro)
     z = sg(self._zdist(logit).sample(nj.seed()))
     rin = self._readin(deter, stoch, macro, h, z)
-    rew = f32(self.jrew(rin, 1).pred())
+    if self.rew_rssm:
+      rew = f32(self.rew(self.feat2tensor({'deter': h, 'stoch': z}), 1).pred())
+    else:
+      rew = f32(self.jrew(rin, 1).pred())
     con = f32(self.jcon(rin, 1).prob(1))
     return h, z, rew, con
 
