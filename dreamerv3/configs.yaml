@@ -2505,3 +2505,8 @@ jflat:
   agent.jumpy.loss_scales.mgr_pol: 0.0
   agent.jumpy.loss_scales.mgr_val: 0.0
   agent.jumpy.loss_scales.her: 0.0
+jtau1:
+  agent.jumpy.tau_lo: 0.9
+  agent.jumpy.tau_hi: 1.0
+jtau4:
+  agent.jumpy.tau_hi: 4.0
