@@ -2813,6 +2813,7 @@ already runs all 8 seeds concurrently.
   - b19 (array 4868679, %1, starts after h1378): seeds 1-2 of the same three arms, h1380-h1385 (r4, r2, r1 per seed). Raise the throttle to 3 once b18 ends.
     - 12-13 17:00: h1382 (r1 s1) done, late 379, sus-50 at 192k (archived). Running: h1380 (r4 s1) took off at 1168k sec-steps, last 250; h1381 (r2 s1) 348, sus-50 304k; h1383 (r4 s2) just started.
     - 12-13 18:10: h1381 (r2 s1) done, late 351, sus-50 304k (archived). h1380 (r4 s1) late 263 at 1472k, still running; h1384 (r2 s2) started.
+    - 12-13 18:16: h1380 (r4 s1) done: late 271, last 300, sus-50 1168k sec-steps (vs 816k seed 0); learns, but slower at 4x (archived). h1385 (r1 s2) started; all three seed-2 rows running.
   - **b18 FINAL (seed 0, 1.5M base each):** rate1 h1379 late 378, sustained-50 at 432k base; rate2 h1378 late 379, at 352k; rate4 h1377 late 357, at 816k. Same final level at all rates (vs fixed-step baseline: 321-355 / 2 of 3 seeds / 0 of 3 seeds); rate4 is ~2x slower to take off. b19 throttle raised to 3 at 14:00 JST 12-13. b18 archived.
 
 - 12-11 h1221-h1228 (array 4867235, sbatch/goalhold_b42_params.txt, commit b44a0aa): recipe + `replay_mgrtd` + `replay_is06` = importance weights (1/(N P))^0.6 / batch max per replayed sequence on every loss (fixed beta, R2D2's value). Cartpole seeds 0-2, pin pad six seeds 0-4. Hypotheses: cartpole back to ~820 (small-action balancing returns); pin pad six keeps most of TD's discovery gain (TD 10/15 found, base 5/15). Compare to TD h1195-h1210 and pin pad six TD h1139-h1190.
