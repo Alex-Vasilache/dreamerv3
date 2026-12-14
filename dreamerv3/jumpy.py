@@ -669,6 +669,8 @@ class JumpyAgent(embodied.jax.Agent):
       metrics[f'chain/kl_{i}'] = mm(kl)
       metrics[f'chain/sig_{i}'] = mm(jnp.exp(sg(lsp)).mean(-1))
       metrics[f'chain/calib_{i}'] = mm((err / jnp.exp(2 * sg(lsp))).mean(-1))
+      metrics[f'chain/cov_{i}'] = mm(f32(err < jnp.exp(2 * sg(lsp))).mean(-1))
+      metrics[f'chain/rcal_{i}'] = mm(err.mean(-1)) / mm(jnp.exp(2 * sg(lsp)).mean(-1))
       h = self._sample_h(mu, lsp)
       ls = lsp
       z = sg(self._zdist(self._pick(lp, e)).sample(nj.seed()))
@@ -828,6 +830,8 @@ class JumpyAgent(embodied.jax.Agent):
           mets[pre + f'roll_{i + 1}'] = mm(((h1 - rh[:, :, (i + 1) * d - 1]) ** 2).mean(-1))
           mets[pre + f'sig_{i + 1}'] = mm(jnp.exp(lsp).mean(-1))
           mets[pre + f'calib_{i + 1}'] = mm((err / var).mean(-1))
+          mets[pre + f'cov_{i + 1}'] = mm(f32(err < var).mean(-1))
+          mets[pre + f'rcal_{i + 1}'] = mm(err.mean(-1)) / mm(var.mean(-1))
           mets[pre + f'mse_sharp_{i + 1}'] = mm((err * sharp).sum(-1) / sharp.sum(-1))
           mets[pre + f'mse_wide_{i + 1}'] = mm((err * (1 - sharp)).sum(-1) / (1 - sharp).sum(-1))
           post = self._zdist(g(ng['logit'], t1))

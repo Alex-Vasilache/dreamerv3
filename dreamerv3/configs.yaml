@@ -2519,6 +2519,10 @@ jprob:
 jens:
   agent.jumpy.ens: 5
   agent.jumpy.unc_pen: 1.0
+
+# Plain Gaussian NLL for the jump (beta 0) instead of beta-NLL 0.5.
+jnll0:
+  agent.jumpy.nll_beta: 0.0
 # Offline jump-model test (dreamerv3/jumpy_offline.py). wd 0 so the frozen
 # world-model weights (zero gradient) do not decay.
 joffline:
