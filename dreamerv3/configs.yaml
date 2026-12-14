@@ -140,11 +140,6 @@ defaults:
       pairs: 32
       mgr_steps: 8
       wkr_jumps: 4
-      macro: dct
-      flat: False
-      rew_rssm: False
-      img_rssm: False
-      roll: False
       chain: 0
       chain_pairs: 8
       lam: 0.95
@@ -155,7 +150,7 @@ defaults:
       goal_kl_target: 10.0
       jump_mlp: {layers: 2, units: 512}
       goal_mlp: {layers: 2, units: 256}
-      loss_scales: {jump_kl: 1.0, jump_h: 1.0, jump_rew: 1.0, jump_con: 1.0, goal_rec: 1.0, goal_kl: 1.0, her: 0.1, wkr_pol: 1.0, wkr_val: 1.0, wkr_repval: 0.0, jump_chain: 0.0, mgr_pol: 1.0, mgr_val: 1.0}
+      loss_scales: {jump_kl: 1.0, jump_h: 1.0, jump_rew: 1.0, jump_con: 1.0, goal_rec: 1.0, goal_kl: 1.0, her: 0.1, wkr_pol: 1.0, wkr_val: 1.0, jump_chain: 0.0, mgr_pol: 1.0, mgr_val: 1.0}
     loss_scales: {rec: 1.0, rew: 1.0, con: 1.0, dyn: 1.0, rep: 0.1, policy: 1.0, value: 1.0, repval: 0.3, goal_autoencoder: 1.0, goal_duration_prior: 1.0, goal_soft_reuse: 1.0}
     # Three independent optimizers (Director-style): the world model + heads, the
     # goal autoencoder (VAE), and the actor-critic (manager + worker actors/critics).
@@ -2490,10 +2485,6 @@ jrate4:
   batch_length: 256
   run: {steps: 6e6, train_ratio: 64}
 
-jrepeat:
-  agent.jumpy.macro: repeat
-  agent.jumpy.wkr_ent: 3e-3
-
 # Seconds-scaled baseline (12-12): rate{n} plus goal length and imagination
 # length scaled by n, so a goal lasts the same physical time (8 base steps)
 # at every rate. Layer after rate{n}. Tests whether scaling time alone fixes
@@ -2503,32 +2494,10 @@ srate2:
 srate4:
   agent: {goal_duration_fixed: 32, imag_length: 64}
 
-# Flat jumpy (12-12 diagnostic): no manager/goals; repeat-action macros trained
-# on predicted task reward. Tests the variable-time jump model by itself.
-jflat:
-  agent.jumpy.flat: True
-  agent.jumpy.loss_scales.mgr_pol: 0.0
-  agent.jumpy.loss_scales.mgr_val: 0.0
-  agent.jumpy.loss_scales.her: 0.0
-jtau1:
-  agent.jumpy.tau_lo: 0.9
-  agent.jumpy.tau_hi: 1.0
-jtau4:
-  agent.jumpy.tau_hi: 4.0
-jent4:
-  agent.jumpy.wkr_ent: 3e-4
-jrewrssm:
-  agent.jumpy.rew_rssm: True
-jrepval:
-  agent.jumpy.loss_scales.wkr_repval: 0.3
-jimgrssm:
-  agent.jumpy.img_rssm: True
-jroll:
-  agent.jumpy.roll: True
-  agent.jumpy.tau_hi: 8.0
-  agent.jumpy.wkr_jumps: 2
-jtaulo1:
-  agent.jumpy.tau_lo: 1.0
+# Removed 12-14 (user: back to the design writeup): jrepeat, jflat, jtau1,
+# jtau4, jent4, jrewrssm, jrepval, jimgrssm, jroll, jtaulo1. Those runs
+# (b07-b19) used commit 3b418f3; the frozen copy is ../dreamerv3_jumpy_data.
+# Chained-jump training (kept): K jumps from predicted states, matched to real.
 jchain:
   agent.jumpy.chain: 8
   agent.jumpy.loss_scales.jump_chain: 1.0
