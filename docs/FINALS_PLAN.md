@@ -47,3 +47,14 @@ A row that failed because of the code needs the bug fixed first, then a requeue;
 - **Figures:** made with `tools/collapse_study/compare_paper.py` (the house figure style) and extended to the new tasks.
   The tables use the results-table style (Paper / Director / DV3 / Ours / p).
 - **To do before reading out:** re-extract the Montezuma panel from Fig. K.1 (page 20; missing from `figK1_atari.csv`). Check the flagged A.1 Crafter x-span.
+
+## RSS 2027 Stage-2 promises (27_RSS-paper Sec. VI; submitted main.pdf, updated main_stage2.pdf)
+| promise | covered by finals? |
+|---|---|
+| 10 seeds per arm + IQM for each single step (og -> W -> G -> US-SOM = RSS final agent) | **partly**: phase 2 gives og/dv3/tdis 10 seeds on the 6 tasks; W, G, US-SOM (no TD) still at 5 seeds |
+| single-factor ablations of W's bundle (fixed eta, retnorm 5-95, no adv-norm, own EMA critic, own optimizer); lr + order/evenness done | **no** |
+| evenness: manager code-change size metric + DMC Reacher Hard (G+SOM vs US-SOM) | **no** (Reacher Hard runs only tdis/og/dv3; metric is offline analysis) |
+| oracle manager on Cheetah (best reachable goal) to locate the 177-point gap to DV3 | **no** (12-01 oracle test was pin pad only) |
+| Director's egocentric Ant Maze | **yes** (phase 1 rows 0-44) |
+Also: TD-PER (replay_mgrtd + replay_is06) is not in the RSS paper; it enters as a new step after US-SOM.
+Open: user decides which uncovered promises get GPU time (budget already ~2 days over with phase 2).
