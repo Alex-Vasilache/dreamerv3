@@ -57,4 +57,4 @@ A row that failed because of the code needs the bug fixed first, then a requeue;
 | oracle manager on Cheetah (best reachable goal) to locate the 177-point gap to DV3 | **no** (12-01 oracle test was pin pad only) |
 | Director's egocentric Ant Maze | **yes** (phase 1 rows 0-44) |
 Also: TD-PER (replay_mgrtd + replay_is06) is not in the RSS paper; it enters as a new step after US-SOM.
-Open: user decides which uncovered promises get GPU time (budget already ~2 days over with phase 2).
+Phase 3 (array 4872875, sbatch/finals_rss_params.txt, h1746-h2005) queues the ladder seeds 5-9, the Reacher Hard evenness test and the W leave-one-out ablations behind phase 2; user 12-15: do not cut Atari, let it run. Cheetah oracle still needs design.

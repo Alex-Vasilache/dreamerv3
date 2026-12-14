@@ -2423,3 +2423,25 @@ pubmatch:
 dir_atari:
   env.atari.size: [64, 64]
   run.steps: 5e7
+
+# 2026-12-14 RSS Stage-2 promise: single-factor (leave-one-out) ablations of
+# W = director_og wkr_ent_fixed wkr_v3 (+ wkr_lr4e5 = W's lr in the paper).
+# Each block is wkr_v3 with exactly one of its four settings removed, so it
+# falls back to director_og's value. Use in place of wkr_v3.
+wkr_v3_noret:
+  agent: {wkr_own_critic: True, wkr_own_advnorm: True, wkr_own_opt: True}
+wkr_v3_nocrit:
+  agent:
+    retnorm: {impl: perc, rate: 0.01, limit: 1.0, perclo: 5.0, perchi: 95.0, debias: False}
+    wkr_own_advnorm: True
+    wkr_own_opt: True
+wkr_v3_noadv:
+  agent:
+    retnorm: {impl: perc, rate: 0.01, limit: 1.0, perclo: 5.0, perchi: 95.0, debias: False}
+    wkr_own_critic: True
+    wkr_own_opt: True
+wkr_v3_noopt:
+  agent:
+    retnorm: {impl: perc, rate: 0.01, limit: 1.0, perclo: 5.0, perchi: 95.0, debias: False}
+    wkr_own_critic: True
+    wkr_own_advnorm: True

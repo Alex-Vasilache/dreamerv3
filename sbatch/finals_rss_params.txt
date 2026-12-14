@@ -1,0 +1,260 @@
+director pinpad_four 5 h1746 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 5 h1747 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 5 h1748 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 5 h1749 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 5 h1750 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 5 h1751 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 6 h1752 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 6 h1753 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 6 h1754 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 6 h1755 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 6 h1756 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 6 h1757 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 7 h1758 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 7 h1759 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 7 h1760 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 7 h1761 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 7 h1762 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 7 h1763 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 8 h1764 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 8 h1765 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 8 h1766 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 8 h1767 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 8 h1768 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 8 h1769 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 9 h1770 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 9 h1771 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 9 h1772 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 9 h1773 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 9 h1774 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 9 h1775 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 5 h1776 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 5 h1777 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 5 h1778 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 5 h1779 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 5 h1780 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 5 h1781 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 6 h1782 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 6 h1783 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 6 h1784 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 6 h1785 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 6 h1786 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 6 h1787 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 7 h1788 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 7 h1789 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 7 h1790 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 7 h1791 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 7 h1792 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 7 h1793 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 8 h1794 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 8 h1795 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 8 h1796 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 8 h1797 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 8 h1798 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 8 h1799 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 9 h1800 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 9 h1801 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 9 h1802 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 9 h1803 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 9 h1804 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 9 h1805 director_og wkr_ent_fixed wkr_v3 goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 5 h1806 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 5 h1807 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 5 h1808 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 5 h1809 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 5 h1810 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 5 h1811 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 6 h1812 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 6 h1813 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 6 h1814 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 6 h1815 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 6 h1816 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 6 h1817 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 7 h1818 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 7 h1819 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 7 h1820 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 7 h1821 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 7 h1822 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 7 h1823 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 8 h1824 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 8 h1825 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 8 h1826 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 8 h1827 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 8 h1828 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 8 h1829 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 9 h1830 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_five 9 h1831 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_six 9 h1832 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cartpole_swingup 9 h1833 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_cheetah_run 9 h1834 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_hopper_hop 9 h1835 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 0 h1836 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 1 h1837 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 2 h1838 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 3 h1839 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 4 h1840 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 5 h1841 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 6 h1842 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 7 h1843 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 8 h1844 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 9 h1845 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 0 h1846 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 1 h1847 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 2 h1848 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 3 h1849 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 4 h1850 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 5 h1851 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 6 h1852 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 7 h1853 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 8 h1854 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director dmc_reacher_hard 9 h1855 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch
+director pinpad_four 0 h1856 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 0 h1857 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 0 h1858 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 0 h1859 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 0 h1860 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 0 h1861 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 1 h1862 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 1 h1863 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 1 h1864 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 1 h1865 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 1 h1866 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 1 h1867 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 2 h1868 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 2 h1869 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 2 h1870 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 2 h1871 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 2 h1872 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 2 h1873 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 3 h1874 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 3 h1875 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 3 h1876 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 3 h1877 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 3 h1878 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 3 h1879 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 4 h1880 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_five 4 h1881 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_six 4 h1882 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 4 h1883 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_cheetah_run 4 h1884 director_og wkr_v3 pubmatch wkr_lr4e5
+director dmc_hopper_hop 4 h1885 director_og wkr_v3 pubmatch wkr_lr4e5
+director pinpad_four 0 h1886 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_five 0 h1887 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_six 0 h1888 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 0 h1889 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cheetah_run 0 h1890 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_hopper_hop 0 h1891 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_four 1 h1892 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_five 1 h1893 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_six 1 h1894 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 1 h1895 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cheetah_run 1 h1896 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_hopper_hop 1 h1897 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_four 2 h1898 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_five 2 h1899 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_six 2 h1900 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 2 h1901 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cheetah_run 2 h1902 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_hopper_hop 2 h1903 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_four 3 h1904 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_five 3 h1905 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_six 3 h1906 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 3 h1907 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cheetah_run 3 h1908 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_hopper_hop 3 h1909 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_four 4 h1910 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_five 4 h1911 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_six 4 h1912 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 4 h1913 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_cheetah_run 4 h1914 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director dmc_hopper_hop 4 h1915 director_og wkr_ent_fixed wkr_v3_noret pubmatch wkr_lr4e5
+director pinpad_four 0 h1916 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_five 0 h1917 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_six 0 h1918 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 0 h1919 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cheetah_run 0 h1920 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_hopper_hop 0 h1921 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_four 1 h1922 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_five 1 h1923 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_six 1 h1924 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 1 h1925 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cheetah_run 1 h1926 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_hopper_hop 1 h1927 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_four 2 h1928 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_five 2 h1929 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_six 2 h1930 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 2 h1931 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cheetah_run 2 h1932 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_hopper_hop 2 h1933 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_four 3 h1934 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_five 3 h1935 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_six 3 h1936 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 3 h1937 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cheetah_run 3 h1938 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_hopper_hop 3 h1939 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_four 4 h1940 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_five 4 h1941 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_six 4 h1942 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 4 h1943 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_cheetah_run 4 h1944 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director dmc_hopper_hop 4 h1945 director_og wkr_ent_fixed wkr_v3_nocrit pubmatch wkr_lr4e5
+director pinpad_four 0 h1946 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_five 0 h1947 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_six 0 h1948 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 0 h1949 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cheetah_run 0 h1950 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_hopper_hop 0 h1951 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_four 1 h1952 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_five 1 h1953 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_six 1 h1954 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 1 h1955 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cheetah_run 1 h1956 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_hopper_hop 1 h1957 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_four 2 h1958 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_five 2 h1959 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_six 2 h1960 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 2 h1961 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cheetah_run 2 h1962 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_hopper_hop 2 h1963 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_four 3 h1964 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_five 3 h1965 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_six 3 h1966 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 3 h1967 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cheetah_run 3 h1968 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_hopper_hop 3 h1969 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_four 4 h1970 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_five 4 h1971 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_six 4 h1972 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 4 h1973 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_cheetah_run 4 h1974 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director dmc_hopper_hop 4 h1975 director_og wkr_ent_fixed wkr_v3_noadv pubmatch wkr_lr4e5
+director pinpad_four 0 h1976 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_five 0 h1977 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_six 0 h1978 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 0 h1979 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cheetah_run 0 h1980 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_hopper_hop 0 h1981 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_four 1 h1982 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_five 1 h1983 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_six 1 h1984 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 1 h1985 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cheetah_run 1 h1986 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_hopper_hop 1 h1987 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_four 2 h1988 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_five 2 h1989 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_six 2 h1990 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 2 h1991 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cheetah_run 2 h1992 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_hopper_hop 2 h1993 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_four 3 h1994 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_five 3 h1995 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_six 3 h1996 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 3 h1997 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cheetah_run 3 h1998 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_hopper_hop 3 h1999 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_four 4 h2000 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_five 4 h2001 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director pinpad_six 4 h2002 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cartpole_swingup 4 h2003 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_cheetah_run 4 h2004 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
+director dmc_hopper_hop 4 h2005 director_og wkr_ent_fixed wkr_v3_noopt pubmatch wkr_lr4e5
