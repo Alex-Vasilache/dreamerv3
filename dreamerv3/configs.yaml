@@ -2415,3 +2415,11 @@ pubmatch:
   run: {steps: 4e6, train_ratio: 64}
   batch_size: 16
   batch_length: 64
+
+# 2026-12-14 finals: Atari as in Director (paper App. K, code configs.yaml):
+# 64x64 gray, repeat 4, sticky, all actions, 30 noops, 108k-frame limit -- our
+# atari env defaults already match except the image size (96). 50M agent steps
+# (= 200M frames, the paper's x-axis). Layer after pubmatch.
+dir_atari:
+  env.atari.size: [64, 64]
+  run.steps: 5e7

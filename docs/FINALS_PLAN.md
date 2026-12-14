@@ -1,0 +1,49 @@
+# Finals benchmark (launched 2026-12-14, due 2027-01-12)
+
+Agreed with the user on 2026-12-14.
+
+## Arms
+| key | name in the paper | configs |
+|---|---|---|
+| `paper` | Director (paper) | not run. Digitized curves in `26_04_HRL-paper/figures/motivation/director_published/` |
+| `og` | Director (DreamerV3 backbone) | `director director_og pubmatch` |
+| `dv3` | DreamerV3 | `dreamerv3 pubmatch` |
+| `tdis` | our agent (+ TD-PER) | `director director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06` |
+
+All arms use size6m, batch 16x64, replay ratio 64 (= Director's "one update every 16 policy steps"), and 4 envs (as in Director).
+The arms are launched with `RUN_ENVS=4 DMC_PROPRIO=False` (DMC is pixels only and has no action repeat, as in the paper's Fig. J.1).
+
+## Tasks, in priority order (each line lists ours first, then og, then dv3)
+1. Ant Maze M, L, XL: `loconav_ant_maze_{m,l,xl}`, 4M steps, camera + proprioception (paper Fig. 4 caption), 50 Hz, 3000-step episodes.
+2. Breakout and Montezuma: `atari_breakout`, `atari_montezuma_revenge` + `dir_atari` (64x64 gray, repeat 4, sticky, all actions), 50M agent steps.
+3. Crafter: `crafter_reward`, 4M steps.
+4. DMC from pixels: `dmc_{reacher_hard,pendulum_swingup,quadruped_run,walker_run}`, 4M steps.
+
+Phase 1 is seeds 0-4 on all of the above: `sbatch/finals_params.txt`, 150 rows, h1386-h1535.
+Phase 2 is seeds 5-9 on every non-Atari task, plus the 6 earlier tasks (pin pad four, five and six, cartpole, cheetah, hopper): `sbatch/finals_seeds59_params.txt`, 210 rows, h1536-h1745.
+Phase 2 starts only after phase 1 has finished (SLURM `afterany` dependency, at the user's request). Atari stays at 5 seeds.
+The A100 cap is 4 until the user frees the other 4 (expected by around 12-19); after that it is 8.
+
+Expected cost is about 155 A100-days for phase 1 and about 70 for phase 2, against about 208 available. Atari is the uncertain part, at an estimated 4 days per run.
+
+## Supervision
+`tools/finals/status.sh ARRAY PARAMS ...` prints BAD, STALE and SHORT rows plus a summary for each array.
+The rules are those in memory: archive a run only after sacct reports a terminal state, and never touch a live dir.
+A row that failed for a cluster reason is requeued (`scontrol requeue ARRAY_i`, which resumes from its fixed RUN_DIR).
+A row that failed because of the code needs the bug fixed first, then a requeue; record the fix in EXPERIMENTS.md.
+
+## Aggregation (decided in advance, so the reading is not chosen after the fact)
+- **Per-run score:** the mean episode return over the last 10% of the budget (3.6-4M, or 45-50M for Atari).
+  The same window is used for the paper curves, read from the digitized CSVs.
+  Paper values near 4M: Ant Maze M ~950, L ~1490, XL ~10; Reacher Hard 819; Pendulum 5; Quadruped Run 716; Walker Run 682; Crafter 7.3; Breakout ~300 at 48M.
+- **Sparse tasks** (ant maze, Montezuma, pin pads): also report the fraction of seeds that reach the goal, and the step at which each run sustains half of the maximum.
+  Never quote the final last-15 alone.
+- **Per task:** mean +- standard error over 10 seeds (5 for Atari), and a Welch t-test of ours against each arm we ran.
+  Holm correction across tasks.
+- **Aggregate:** scores are normalized per task as `(x - random) / (max - random)`.
+  Max is 1000 for DMC, the episode cap for ant maze (3000 steps, of which the agent can at most spend the whole remainder at the goal), and the reward ceiling for pin pads.
+  For Atari, Crafter and Montezuma, the human-normalized score is used, or the best arm when no human score exists.
+  Report the IQM and mean with stratified-bootstrap 95% CIs (rliable-style, 10k resamples), plus the probability of improvement of ours over og and over dv3.
+- **Figures:** made with `tools/collapse_study/compare_paper.py` (the house figure style) and extended to the new tasks.
+  The tables use the results-table style (Paper / Director / DV3 / Ours / p).
+- **To do before reading out:** re-extract the Montezuma panel from Fig. K.1 (page 20; missing from `figK1_atari.csv`). Check the flagged A.1 Crafter x-span.

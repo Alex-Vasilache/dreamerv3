@@ -1,0 +1,150 @@
+director loconav_ant_maze_m 0 h1386 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_l 0 h1387 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_xl 0 h1388 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_m 1 h1389 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_l 1 h1390 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_xl 1 h1391 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_m 2 h1392 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_l 2 h1393 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_xl 2 h1394 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_m 3 h1395 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_l 3 h1396 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_xl 3 h1397 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_m 4 h1398 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_l 4 h1399 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_xl 4 h1400 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director loconav_ant_maze_m 0 h1401 director_og pubmatch
+director loconav_ant_maze_l 0 h1402 director_og pubmatch
+director loconav_ant_maze_xl 0 h1403 director_og pubmatch
+director loconav_ant_maze_m 1 h1404 director_og pubmatch
+director loconav_ant_maze_l 1 h1405 director_og pubmatch
+director loconav_ant_maze_xl 1 h1406 director_og pubmatch
+director loconav_ant_maze_m 2 h1407 director_og pubmatch
+director loconav_ant_maze_l 2 h1408 director_og pubmatch
+director loconav_ant_maze_xl 2 h1409 director_og pubmatch
+director loconav_ant_maze_m 3 h1410 director_og pubmatch
+director loconav_ant_maze_l 3 h1411 director_og pubmatch
+director loconav_ant_maze_xl 3 h1412 director_og pubmatch
+director loconav_ant_maze_m 4 h1413 director_og pubmatch
+director loconav_ant_maze_l 4 h1414 director_og pubmatch
+director loconav_ant_maze_xl 4 h1415 director_og pubmatch
+dreamerv3 loconav_ant_maze_m 0 h1416 pubmatch
+dreamerv3 loconav_ant_maze_l 0 h1417 pubmatch
+dreamerv3 loconav_ant_maze_xl 0 h1418 pubmatch
+dreamerv3 loconav_ant_maze_m 1 h1419 pubmatch
+dreamerv3 loconav_ant_maze_l 1 h1420 pubmatch
+dreamerv3 loconav_ant_maze_xl 1 h1421 pubmatch
+dreamerv3 loconav_ant_maze_m 2 h1422 pubmatch
+dreamerv3 loconav_ant_maze_l 2 h1423 pubmatch
+dreamerv3 loconav_ant_maze_xl 2 h1424 pubmatch
+dreamerv3 loconav_ant_maze_m 3 h1425 pubmatch
+dreamerv3 loconav_ant_maze_l 3 h1426 pubmatch
+dreamerv3 loconav_ant_maze_xl 3 h1427 pubmatch
+dreamerv3 loconav_ant_maze_m 4 h1428 pubmatch
+dreamerv3 loconav_ant_maze_l 4 h1429 pubmatch
+dreamerv3 loconav_ant_maze_xl 4 h1430 pubmatch
+director atari_breakout 0 h1431 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_montezuma_revenge 0 h1432 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_breakout 1 h1433 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_montezuma_revenge 1 h1434 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_breakout 2 h1435 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_montezuma_revenge 2 h1436 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_breakout 3 h1437 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_montezuma_revenge 3 h1438 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_breakout 4 h1439 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_montezuma_revenge 4 h1440 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 dir_atari
+director atari_breakout 0 h1441 director_og pubmatch dir_atari
+director atari_montezuma_revenge 0 h1442 director_og pubmatch dir_atari
+director atari_breakout 1 h1443 director_og pubmatch dir_atari
+director atari_montezuma_revenge 1 h1444 director_og pubmatch dir_atari
+director atari_breakout 2 h1445 director_og pubmatch dir_atari
+director atari_montezuma_revenge 2 h1446 director_og pubmatch dir_atari
+director atari_breakout 3 h1447 director_og pubmatch dir_atari
+director atari_montezuma_revenge 3 h1448 director_og pubmatch dir_atari
+director atari_breakout 4 h1449 director_og pubmatch dir_atari
+director atari_montezuma_revenge 4 h1450 director_og pubmatch dir_atari
+dreamerv3 atari_breakout 0 h1451 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 0 h1452 pubmatch dir_atari
+dreamerv3 atari_breakout 1 h1453 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 1 h1454 pubmatch dir_atari
+dreamerv3 atari_breakout 2 h1455 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 2 h1456 pubmatch dir_atari
+dreamerv3 atari_breakout 3 h1457 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 3 h1458 pubmatch dir_atari
+dreamerv3 atari_breakout 4 h1459 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 4 h1460 pubmatch dir_atari
+director crafter_reward 0 h1461 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director crafter_reward 1 h1462 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director crafter_reward 2 h1463 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director crafter_reward 3 h1464 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director crafter_reward 4 h1465 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director crafter_reward 0 h1466 director_og pubmatch
+director crafter_reward 1 h1467 director_og pubmatch
+director crafter_reward 2 h1468 director_og pubmatch
+director crafter_reward 3 h1469 director_og pubmatch
+director crafter_reward 4 h1470 director_og pubmatch
+dreamerv3 crafter_reward 0 h1471 pubmatch
+dreamerv3 crafter_reward 1 h1472 pubmatch
+dreamerv3 crafter_reward 2 h1473 pubmatch
+dreamerv3 crafter_reward 3 h1474 pubmatch
+dreamerv3 crafter_reward 4 h1475 pubmatch
+director dmc_reacher_hard 0 h1476 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_pendulum_swingup 0 h1477 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_quadruped_run 0 h1478 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_walker_run 0 h1479 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_reacher_hard 1 h1480 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_pendulum_swingup 1 h1481 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_quadruped_run 1 h1482 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_walker_run 1 h1483 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_reacher_hard 2 h1484 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_pendulum_swingup 2 h1485 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_quadruped_run 2 h1486 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_walker_run 2 h1487 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_reacher_hard 3 h1488 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_pendulum_swingup 3 h1489 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_quadruped_run 3 h1490 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_walker_run 3 h1491 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_reacher_hard 4 h1492 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_pendulum_swingup 4 h1493 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_quadruped_run 4 h1494 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_walker_run 4 h1495 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06
+director dmc_reacher_hard 0 h1496 director_og pubmatch
+director dmc_pendulum_swingup 0 h1497 director_og pubmatch
+director dmc_quadruped_run 0 h1498 director_og pubmatch
+director dmc_walker_run 0 h1499 director_og pubmatch
+director dmc_reacher_hard 1 h1500 director_og pubmatch
+director dmc_pendulum_swingup 1 h1501 director_og pubmatch
+director dmc_quadruped_run 1 h1502 director_og pubmatch
+director dmc_walker_run 1 h1503 director_og pubmatch
+director dmc_reacher_hard 2 h1504 director_og pubmatch
+director dmc_pendulum_swingup 2 h1505 director_og pubmatch
+director dmc_quadruped_run 2 h1506 director_og pubmatch
+director dmc_walker_run 2 h1507 director_og pubmatch
+director dmc_reacher_hard 3 h1508 director_og pubmatch
+director dmc_pendulum_swingup 3 h1509 director_og pubmatch
+director dmc_quadruped_run 3 h1510 director_og pubmatch
+director dmc_walker_run 3 h1511 director_og pubmatch
+director dmc_reacher_hard 4 h1512 director_og pubmatch
+director dmc_pendulum_swingup 4 h1513 director_og pubmatch
+director dmc_quadruped_run 4 h1514 director_og pubmatch
+director dmc_walker_run 4 h1515 director_og pubmatch
+dreamerv3 dmc_reacher_hard 0 h1516 pubmatch
+dreamerv3 dmc_pendulum_swingup 0 h1517 pubmatch
+dreamerv3 dmc_quadruped_run 0 h1518 pubmatch
+dreamerv3 dmc_walker_run 0 h1519 pubmatch
+dreamerv3 dmc_reacher_hard 1 h1520 pubmatch
+dreamerv3 dmc_pendulum_swingup 1 h1521 pubmatch
+dreamerv3 dmc_quadruped_run 1 h1522 pubmatch
+dreamerv3 dmc_walker_run 1 h1523 pubmatch
+dreamerv3 dmc_reacher_hard 2 h1524 pubmatch
+dreamerv3 dmc_pendulum_swingup 2 h1525 pubmatch
+dreamerv3 dmc_quadruped_run 2 h1526 pubmatch
+dreamerv3 dmc_walker_run 2 h1527 pubmatch
+dreamerv3 dmc_reacher_hard 3 h1528 pubmatch
+dreamerv3 dmc_pendulum_swingup 3 h1529 pubmatch
+dreamerv3 dmc_quadruped_run 3 h1530 pubmatch
+dreamerv3 dmc_walker_run 3 h1531 pubmatch
+dreamerv3 dmc_reacher_hard 4 h1532 pubmatch
+dreamerv3 dmc_pendulum_swingup 4 h1533 pubmatch
+dreamerv3 dmc_quadruped_run 4 h1534 pubmatch
+dreamerv3 dmc_walker_run 4 h1535 pubmatch
