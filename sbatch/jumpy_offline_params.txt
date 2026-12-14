@@ -1,0 +1,4 @@
+h2203 /work/DoyaU/vasilache/work/h2201_pinpad_four_jumpy-jrepeat-jflat-jrate1-jent4-jrepval-jroll-jtaulo1_s0_j4872873_0 30000 jumpy jrate1 joffline
+h2204 /work/DoyaU/vasilache/work/h2201_pinpad_four_jumpy-jrepeat-jflat-jrate1-jent4-jrepval-jroll-jtaulo1_s0_j4872873_0 30000 jumpy jrate1 jchain joffline
+h2205 /work/DoyaU/vasilache/work/h2201_pinpad_four_jumpy-jrepeat-jflat-jrate1-jent4-jrepval-jroll-jtaulo1_s0_j4872873_0 30000 jumpy jrate1 jchain jprob joffline
+h2206 /work/DoyaU/vasilache/work/h2201_pinpad_four_jumpy-jrepeat-jflat-jrate1-jent4-jrepval-jroll-jtaulo1_s0_j4872873_0 30000 jumpy jrate1 jchain jprob jens joffline
