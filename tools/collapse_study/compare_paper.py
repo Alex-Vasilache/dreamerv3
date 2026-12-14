@@ -31,7 +31,7 @@ LOOK = {'og': ('#E69F00', (0, (6, 2, 1.5, 2)), 'o'), 'dv3': ('#7F7F7F', (0, (5, 
         'd8': ('#CC79A7', (0, (4, 1.5, 1, 1.5, 1, 1.5)), 'D'), 'sur': ('#56B4E9', '-', 'v'),
         'dv3m': ('#7F7F7F', (0, (5, 2.5)), 's'), 'rec': ('#0072B2', '-', 'o'), 'td': ('#D55E00', '-', 'D'), 'tdis': ('#009E73', '-', '^')}
 LABEL = {'og': 'Director (DreamerV3 backbone)', 'dv3': 'DreamerV3', 'us': 'done cap 8 + surprise + US-SOM', 'usn': 'done cap 8 + US-SOM',
-         'd8': 'done cap 8', 'sur': 'done cap 8 + surprise', 'dv3m': 'DreamerV3 (our lr + horizon)', 'rec': 'our agent', 'td': 'our agent + TD replay priority', 'tdis': 'our agent + TD priority + importance weights'}
+         'd8': 'done cap 8', 'sur': 'done cap 8 + surprise', 'dv3m': 'DreamerV3 (our lr + horizon)', 'rec': 'our agent', 'td': 'our agent + TD replay priority', 'tdis': 'our agent + TD-PER'}
 arms = [(k, LABEL[k], c, p) for k, _, c, p in arms]
 if 'us' not in KEYS and 'usn' in KEYS:   # blue is free: keep the recipe away from OG's orange
   LOOK['usn'] = ('#0072B2', '-', '^')
