@@ -58,3 +58,10 @@ A row that failed because of the code needs the bug fixed first, then a requeue;
 | Director's egocentric Ant Maze | **yes** (phase 1 rows 0-44) |
 Also: TD-PER (replay_mgrtd + replay_is06) is not in the RSS paper; it enters as a new step after US-SOM.
 Phase 3 (array 4872875, sbatch/finals_rss_params.txt, h1746-h2005) queues the ladder seeds 5-9, the Reacher Hard evenness test and the W leave-one-out ablations behind phase 2; user 12-15: do not cut Atari, let it run. Cheetah oracle still needs design.
+
+## Measured throughput
+- 12-15 ~02:00 JST, ant maze, ours, 2h in: about 220k steps/h on M and L, 165k on XL. That is about 18-24h per 4M run, not the 8h estimated.
+  The runs are simulator-bound: jit_train takes 0.13 of the time and the rest is MuJoCo ant plus egocentric rendering at ~16 ms/env step, 4 envs stepped serially.
+  Running the envs as parallel processes (`run.debug False`) was slower in a CPU test (11 vs 16 fps), so I kept `run.debug True` and changed nothing.
+- Revised budget: ant maze is ~38 A100-days per phase (45 runs), against 18 estimated. Phase 1 is now ~175 A100-days and phase 2 ~90, against ~208 available by 01-12.
+  Phase 1 should finish about 01-02, and phase 2 will run past 01-12. Phase 3 starts after the user is back.
