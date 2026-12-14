@@ -114,10 +114,25 @@ class JumpyAgent(embodied.jax.Agent):
     # Jump model.
     rc = config.dyn.rssm
     self.deter, self.stoch, self.classes = rc.deter, rc.stoch, rc.classes
-    self.jump = nn.MLP(**jc.jump_mlp, name='jump')
-    # Gated like the RSSM GRU so imagined deter stays in [-1, 1] when chained
-    # (an ungated residual grew the norm 6 -> 200 over 32 jumps, 12-12).
-    self.jump_out = nn.Linear(2 * self.deter, name='jump_out')
+    # Jump model, 12-14 uncertainty version. Same state as the RSSM (deter,
+    # stoch); each of `ens` heads predicts a per-feature Gaussian over the end
+    # deter (mean gated like the RSSM GRU so chained states stay in [-1, 1];
+    # an ungated residual grew the norm 6 -> 200 over 32 jumps, 12-12) and,
+    # through a shared prior net on (mean, log-std), the end stoch. Trained by
+    # likelihood, so a feature that cannot be predicted at that jump length
+    # gets a wide std and the rest stay sharp (TD-VAE). The next jump gets the
+    # log-std as input, so uncertainty carries forward along a chain. Head
+    # disagreement is the epistemic term penalised in imagination (eq. 16).
+    self.ens = int(jc.get('ens', 1))
+    self.prob = bool(jc.get('prob', False))
+    self.smin = float(jc.get('sig_min', 1e-3))
+    self.nll_beta = float(jc.get('nll_beta', 0.5))
+    self.unc_pen = float(jc.get('unc_pen', 0.0))
+    self.jumps = [nn.MLP(**jc.jump_mlp, name='jump' if e == 0 else f'jump{e}')
+                  for e in range(self.ens)]
+    self.jump_outs = [
+        nn.Linear(3 * self.deter, name='jump_out' if e == 0 else f'jump_out{e}')
+        for e in range(self.ens)]
     self.jump_prior = nn.MLP(**jc.jump_mlp, name='jump_prior')
     self.jump_logit = nn.Linear(self.stoch * self.classes, name='jump_logit')
     self.jrew = embodied.jax.MLPHead(scalar, **config.rewhead, name='jrew')
@@ -163,9 +178,15 @@ class JumpyAgent(embodied.jax.Agent):
 
     self.modules = [
         self.dyn, self.enc, self.dec, self.rew, self.con,
-        self.jump, self.jump_out, self.jump_prior, self.jump_logit,
+        *self.jumps, *self.jump_outs, self.jump_prior, self.jump_logit,
         self.jrew, self.jcon, self.genc, self.gdec,
         self.mgr, self.wkr, self.mval, self.wval]
+    if jc.get('offline', False):
+      # Offline jump-model test: only the jump model is optimized; the
+      # 1-step world model is loaded from a finished run and stays frozen.
+      self.modules = [
+          *self.jumps, *self.jump_outs, self.jump_prior, self.jump_logit,
+          self.jrew, self.jcon]
     self.opt = embodied.jax.Optimizer(
         self.modules, self._make_opt(**config.opt), summary_depth=1,
         name='opt')
@@ -177,6 +198,7 @@ class JumpyAgent(embodied.jax.Agent):
     scales.update({k: rec for k in dec_space})
     scales.update(dict(jc.loss_scales))
     self.scales = scales
+    self.offline = bool(jc.get('offline', False))
 
   # ---------------------------------------------------------------------------
   # Plumbing
@@ -318,34 +340,86 @@ class JumpyAgent(embodied.jax.Agent):
   # ---------------------------------------------------------------------------
   # Jump model and goals
 
-  def jump_predict(self, deter, stoch, macro):
-    """Returns predicted end deter, prior logits."""
-    flat = f32(stoch).reshape((*stoch.shape[:-2], -1))
-    x = jnp.concatenate([f32(deter), flat, f32(macro)], -1)
-    cand, upd = jnp.split(f32(self.jump_out(self.jump(nn.cast(x)))), 2, -1)
-    upd = jax.nn.sigmoid(upd - 1)
-    h = upd * jnp.tanh(cand) + (1 - upd) * f32(deter)
-    logit = f32(self.jump_logit(self.jump_prior(nn.cast(h))))
-    logit = logit.reshape((*logit.shape[:-1], self.stoch, self.classes))
-    return h, logit
+  def _lsin(self, lsig):
+    """Log-std as a network input: 0 for a sure (real) state, 1 at std 1."""
+    return (f32(lsig) - math.log(self.smin)) / -math.log(self.smin)
+
+  def _lsig0(self, deter):
+    return jnp.full(deter.shape, math.log(self.smin), f32)
+
+  def jump_heads(self, deter, lsig, stoch, macro):
+    """All heads. Returns mean, log-std of the end deter: [E, ..., D] each."""
+    x = nn.cast(jnp.concatenate([
+        f32(deter), self._lsin(lsig), self._stoch_flat(stoch), f32(macro)], -1))
+    mus, lss = [], []
+    for mlp, out in zip(self.jumps, self.jump_outs):
+      cand, upd, raw = jnp.split(f32(out(mlp(x))), 3, -1)
+      upd = jax.nn.sigmoid(upd - 1)
+      mus.append(upd * jnp.tanh(cand) + (1 - upd) * f32(deter))
+      if self.prob:
+        sig = jnp.minimum(jax.nn.softplus(raw - 2) + self.smin, 1.0)
+        lss.append(jnp.log(sig))
+      else:
+        lss.append(jnp.full_like(cand, math.log(self.smin)))
+    return jnp.stack(mus, 0), jnp.stack(lss, 0)
+
+  def _prior_logit(self, mu, lsig):
+    x = nn.cast(jnp.concatenate([f32(mu), self._lsin(lsig)], -1))
+    logit = f32(self.jump_logit(self.jump_prior(x)))
+    return logit.reshape((*logit.shape[:-1], self.stoch, self.classes))
+
+  def _pick(self, x, e):
+    """x [E, *e.shape, ...], e int -> [*e.shape, ...]."""
+    oh = jnp.moveaxis(jax.nn.one_hot(e, self.ens, dtype=f32), -1, 0)
+    oh = oh.reshape((*oh.shape, *([1] * (x.ndim - oh.ndim))))
+    return (oh * f32(x)).sum(0)
+
+  def _rand_head(self, shape):
+    return jax.random.randint(nj.seed(), shape, 0, self.ens)
+
+  def _sample_h(self, mu, lsig):
+    if not self.prob:
+      return mu
+    eps = jax.random.normal(nj.seed(), mu.shape, f32)
+    return jnp.clip(mu + jnp.exp(lsig) * eps, -1.0, 1.0)
+
+  def _disagree(self, mus):
+    if self.ens < 2:
+      return jnp.zeros(mus.shape[1:-1], f32)
+    return mus.std(0).mean(-1)
+
+  def _hloss(self, mu, lsig, target):
+    """beta-NLL (Seitzer et al. 2022) of the end deter, mean over features;
+    plain MSE when the jump is deterministic."""
+    err = (sg(target) - mu) ** 2
+    if not self.prob:
+      return err.mean(-1)
+    var = jnp.exp(2 * lsig)
+    nll = 0.5 * (err / var + 2 * lsig)
+    return (sg(var ** self.nll_beta) * nll).mean(-1)
 
   def _zdist(self, logit):
     out = embodied.jax.outs.OneHot(logit, self.config.dyn.rssm.unimix)
     return embodied.jax.outs.Agg(out, 1, jnp.sum)
 
-  def jump_step(self, deter, stoch, macro):
-    """Imagination step: sample end state, read out reward / continuation."""
-    h, logit = self.jump_predict(deter, stoch, macro)
-    z = sg(self._zdist(logit).sample(nj.seed()))
-    rin = self._readin(deter, stoch, macro, h, z)
+  def jump_step(self, deter, lsig, stoch, macro):
+    """Imagination step from a (possibly uncertain) state: one random head,
+    sampled end state, readouts conditioned on it, head disagreement."""
+    mus, lss = self.jump_heads(deter, lsig, stoch, macro)
+    e = self._rand_head(deter.shape[:-1])
+    mu, ls = self._pick(mus, e), self._pick(lss, e)
+    h = self._sample_h(mu, ls)
+    z = sg(self._zdist(self._prior_logit(mu, ls)).sample(nj.seed()))
+    rin = self._readin(deter, stoch, macro, h, z, ls)
     rew = f32(self.jrew(rin, 1).pred())
     con = f32(self.jcon(rin, 1).prob(1))
-    return h, z, rew, con
+    return h, ls, z, rew, con, self._disagree(mus)
 
-  def _readin(self, deter, stoch, macro, h1, z1):
+  def _readin(self, deter, stoch, macro, h1, z1, ls1):
     flat = lambda s: f32(s).reshape((*s.shape[:-2], -1))
     return nn.cast(jnp.concatenate([
-        f32(deter), flat(stoch), f32(macro), f32(h1), flat(z1)], -1))
+        f32(deter), flat(stoch), f32(macro), f32(h1), flat(z1),
+        self._lsin(ls1)], -1))
 
   def goal_decode(self, gcode):
     flat = gcode.reshape((*gcode.shape[:-2], -1))
@@ -441,8 +515,9 @@ class JumpyAgent(embodied.jax.Agent):
         self.loss, wcarry, wobs, wprev, ng, obs, prevact,
         training=True, has_aux=True)
     metrics.update(mets)
-    self.mslow.update()
-    self.wslow.update()
+    if not self.offline:
+      self.mslow.update()
+      self.wslow.update()
 
     out = {}
     if self.config.replay_context:
@@ -460,6 +535,21 @@ class JumpyAgent(embodied.jax.Agent):
     reset = obs['is_first']
     B, T = reset.shape
     losses, metrics = {}, {}
+
+    if self.offline:
+      # Offline jump-model test: the 1-step world model is frozen (loaded from
+      # a finished run); only the jump model trains, on the no-grad states.
+      jl, jm = self._jump_loss(ng, fobs, fprev)
+      if int(self.jc.get('chain', 0)) > 1:
+        cl, cm = self._chain_loss(ng, fobs, fprev)
+        jl.update(cl)
+        jm.update(cm)
+      jm.update(self._offline_eval(ng, fobs, fprev))
+      total = 0.0
+      for k, v in jl.items():
+        jm[f'loss/{k}'] = v.mean()
+        total = total + v.mean() * self.scales[k]
+      return total, ({}, jm)
 
     # --- World model (gradient window), as DreamerV3.
     enc_carry, _, tokens = self.enc(enc_carry, obs, reset, training)
@@ -514,10 +604,33 @@ class JumpyAgent(embodied.jax.Agent):
     outs = {}
     return total, (outs, metrics)
 
+  def _macro_at(self, prevact, t0, dur, dmax):
+    """Real macro starting at state t0 [B, P] with dur [B, P] steps.
+    Actions a_t..a_{t+D-1} = prevact[t+1..t+D]."""
+    B, P = t0.shape
+    L = prevact[self.akeys[0]].shape[1]
+    offs = jnp.arange(1, dmax + 1)
+    idx = jnp.clip(t0[..., None] + offs, 0, L - 1)
+    bidx = jnp.arange(B)[:, None, None]
+    avec = self._actvec({k: x[bidx, idx] for k, x in prevact.items()})
+    code = self.encode_macro(avec.reshape((B * P, dmax, -1)),
+                             dur.reshape(-1)).reshape((B, P, -1))
+    return self._macro_in(code, f32(dur) * self.dt)
+
+  def _end_losses(self, mus, lss, h1, logit1):
+    """Per-head likelihood of the real end state, averaged over heads."""
+    hl = self._hloss(mus, lss, h1[None]).mean(0)
+    lp = self._prior_logit(mus, lss)
+    post = self._zdist(sg(jnp.broadcast_to(logit1, lp.shape)))
+    kl = post.kl(self._zdist(lp))
+    kl_c = jnp.maximum(kl, float(self.config.dyn.rssm.free_nats)).mean(0)
+    return hl, kl_c, kl.mean(0), lp
+
   def _chain_loss(self, ng, obs, prevact):
-    """K chained jumps of one duration from a real start, each predicted
-    from the previous PREDICTED state, matched to the real state at its end.
-    Single-jump training alone lets imagined chains drift (12-13 h1368)."""
+    """K chained jumps of one duration from a real start, each from the
+    previous PREDICTED (sampled) state and its log-std, scored by likelihood
+    of the real state at its end. Teaches the jump to start from its own
+    uncertain predictions and to widen its std along the chain."""
     jc = self.jc
     B, L = obs['is_first'].shape
     K, P = int(jc.chain), int(jc.chain_pairs)
@@ -532,34 +645,34 @@ class JumpyAgent(embodied.jax.Agent):
     g = lambda x, t: x[jnp.arange(B)[:, None], t]
     offs = jnp.arange(1, dmax + 1)
     h, z = f32(g(ng['deter'], start)), f32(g(ng['stoch'], start))
+    ls = self._lsig0(h)
     alive = jnp.ones((B, P), f32)
-    hl_tot, kl_tot, n_tot = 0.0, 0.0, 0.0
+    tot, n_tot = 0.0, 0.0
     metrics = {}
     for i in range(K):
       t0 = start + i * dur
-      idx = jnp.clip(t0[..., None] + offs, 0, L - 1)  # [B, P, Dm]
-      inwin = offs <= dur[..., None]
-      isf = (obs['is_first'][bidx, idx] & inwin).any(-1)
+      idx = jnp.clip(t0[..., None] + offs, 0, L - 1)
+      isf = (obs['is_first'][bidx, idx] & (offs <= dur[..., None])).any(-1)
       alive = alive * (1 - f32(isf))
-      avec = self._actvec({k: x[bidx, idx] for k, x in prevact.items()})
-      code = self.encode_macro(avec.reshape((B * P, dmax, -1)),
-                               dur.reshape(-1)).reshape((B, P, -1))
-      macro = self._macro_in(code, f32(dur) * self.dt)
-      hp, lp = self.jump_predict(h, z, macro)
+      macro = self._macro_at(prevact, t0, dur, dmax)
+      mus, lss = self.jump_heads(h, ls, z, macro)
       t1 = t0 + dur
-      post = self._zdist(sg(g(ng['logit'], t1)))
-      kl = post.kl(self._zdist(lp))
-      kl_c = jnp.maximum(kl, float(self.config.dyn.rssm.free_nats))
-      hmse = ((hp - sg(f32(g(ng['deter'], t1)))) ** 2).mean(-1)
-      hl_tot = hl_tot + hmse * alive
-      kl_tot = kl_tot + kl_c * alive
+      h1 = f32(g(ng['deter'], t1))
+      hl, kl_c, kl, lp = self._end_losses(mus, lss, h1, g(ng['logit'], t1))
+      tot = tot + (hl + kl_c) * alive
       n_tot = n_tot + alive
-      metrics[f'chain/hmse_{i}'] = (hmse * alive).sum() / jnp.maximum(alive.sum(), 1)
-      metrics[f'chain/kl_{i}'] = (kl * alive).sum() / jnp.maximum(alive.sum(), 1)
-      h = hp
-      z = sg(self._zdist(lp).sample(nj.seed()))
-    norm = float(K)
-    losses = {'jump_chain': (hl_tot + kl_tot) / norm}
+      mm = lambda x: (x * alive).sum() / jnp.maximum(alive.sum(), 1)
+      e = self._rand_head((B, P))
+      mu, lsp = self._pick(mus, e), self._pick(lss, e)
+      err = (sg(h1) - sg(mu)) ** 2
+      metrics[f'chain/hmse_{i}'] = mm(err.mean(-1))
+      metrics[f'chain/kl_{i}'] = mm(kl)
+      metrics[f'chain/sig_{i}'] = mm(jnp.exp(sg(lsp)).mean(-1))
+      metrics[f'chain/calib_{i}'] = mm((err / jnp.exp(2 * sg(lsp))).mean(-1))
+      h = self._sample_h(mu, lsp)
+      ls = lsp
+      z = sg(self._zdist(self._pick(lp, e)).sample(nj.seed()))
+    losses = {'jump_chain': tot / float(K)}
     return losses, metrics
 
   def _jump_loss(self, ng, obs, prevact):
@@ -589,8 +702,8 @@ class JumpyAgent(embodied.jax.Agent):
     # Targets.
     end = jnp.clip(start + dur, 0, L - 1)
     g = lambda x, t: x[jnp.arange(B)[:, None], t]
-    h0, z0 = g(ng['deter'], start), g(ng['stoch'], start)
-    h1, logit1 = g(ng['deter'], end), g(ng['logit'], end)
+    h0, z0 = f32(g(ng['deter'], start)), g(ng['stoch'], start)
+    h1, logit1 = f32(g(ng['deter'], end)), g(ng['logit'], end)
     gstep = self.gamma ** self.dt
     rews = f32(obs['reward'])[bidx, idx]
     disc = gstep ** f32(offs - 1)
@@ -598,48 +711,55 @@ class JumpyAgent(embodied.jax.Agent):
     term = f32(obs['is_terminal'])[bidx, idx]
     C = jnp.prod(jnp.where(inwin, 1 - term, 1.0), -1)
 
-    # Macro action of the real actions a_{t..t+D-1} = prevact[t+1..t+D].
-    avec = self._actvec({k: v[bidx, idx] for k, v in prevact.items()})
-    code = self.encode_macro(avec.reshape((B * P, dmax, -1)),
-                             dur.reshape(-1)).reshape((B, P, -1))
+    macro = self._macro_at(prevact, start, dur, dmax)
     tau = f32(dur) * self.dt
-    macro = self._macro_in(code, tau)
-
-    hp, lp = self.jump_predict(h0, z0, macro)
-    post = self._zdist(sg(logit1))
-    prior = self._zdist(lp)
-    kl = post.kl(prior)
-    kl_c = jnp.maximum(kl, float(self.config.dyn.rssm.free_nats))
-    hmse = ((hp - sg(h1)) ** 2).mean(-1)
-    zs = sg(prior.sample(nj.seed()))
-    rin = self._readin(h0, z0, macro, sg(hp), zs)
+    ls0 = self._lsig0(h0)
+    mus, lss = self.jump_heads(h0, ls0, z0, macro)
+    hl, kl_c, kl, lp = self._end_losses(mus, lss, h1, logit1)
+    # Readouts from one head's sampled end state, as in imagination.
+    e = self._rand_head((B, P))
+    mu, lsp = self._pick(mus, e), self._pick(lss, e)
+    hs = sg(self._sample_h(mu, lsp))
+    zs = sg(self._zdist(self._pick(lp, e)).sample(nj.seed()))
+    rin = self._readin(h0, z0, macro, hs, zs, sg(lsp))
     rl = self.jrew(rin, 2).loss(sg(R))
     cl = self.jcon(rin, 2).loss(sg(C))
 
     losses = {
         'jump_kl': kl_c * valid,
-        'jump_h': hmse * valid,
+        'jump_h': hl * valid,
         'jump_rew': rl * valid,
         'jump_con': cl * valid,
     }
     metrics = {}
+    err = (h1 - sg(mu)) ** 2
+    hmse = err.mean(-1)
+    sig = jnp.exp(sg(lsp)).mean(-1)
+    calib = (err / jnp.exp(2 * sg(lsp))).mean(-1)
+    dis = self._disagree(sg(mus))
     # Error by duration (base units): <=1, (1, 4], (4, 16], > 16.
     edges = [(0, 1), (1, 4), (4, 16), (16, 1e9)]
     for lo, hi in edges:
       m = valid * f32((tau > lo) & (tau <= hi))
       n = jnp.maximum(m.sum(), 1.0)
-      metrics[f'jump/kl_{lo}_{int(min(hi, 999))}'] = (kl * m).sum() / n
-      metrics[f'jump/hmse_{lo}_{int(min(hi, 999))}'] = (hmse * m).sum() / n
+      tag = f'{lo}_{int(min(hi, 999))}'
+      metrics[f'jump/kl_{tag}'] = (kl * m).sum() / n
+      metrics[f'jump/hmse_{tag}'] = (hmse * m).sum() / n
+      metrics[f'jump/sig_{tag}'] = (sig * m).sum() / n
+      metrics[f'jump/calib_{tag}'] = (calib * m).sum() / n
+      metrics[f'jump/dis_{tag}'] = (dis * m).sum() / n
     metrics['jump/dur_mean'] = (tau * valid).sum() / jnp.maximum(valid.sum(), 1)
     metrics['jump/R_mean'] = R.mean()
     # Does the jump depend on the macro? Same starts, macros shuffled across
     # pairs: change in prediction relative to the predicted move itself.
-    hps, _ = self.jump_predict(h0, z0, sg(jnp.roll(macro, 1, 1)))
-    move = jnp.abs(sg(hp) - f32(h0)).mean()
-    metrics['jump/macro_sens'] = jnp.abs(sg(hps) - sg(hp)).mean() / (move + 1e-8)
-    metrics['jump/true_move'] = jnp.abs(sg(h1) - f32(h0)).mean()
+    hps, _ = self.jump_heads(h0, ls0, z0, sg(jnp.roll(macro, 1, 1)))
+    move = jnp.abs(sg(mus[0]) - h0).mean()
+    metrics['jump/macro_sens'] = jnp.abs(sg(hps[0]) - sg(mus[0])).mean() / (
+        move + 1e-8)
+    metrics['jump/true_move'] = jnp.abs(h1 - h0).mean()
     # HER for the worker: from s_t, reaching s_{t+D} is done by this macro.
-    if self.scales.get('her', 0):
+    if self.scales.get('her', 0) and not self.offline:
+      code = macro[..., :-1]
       goal = sg(self.goal_decode(self.genc(nn.cast(h1), 2).pred()))
       win = nn.cast(jnp.concatenate([
           f32(h0), self._stoch_flat(z0), goal], -1))
@@ -652,6 +772,85 @@ class JumpyAgent(embodied.jax.Agent):
       metrics['her/logp'] = logp.mean()
     return losses, metrics
 
+  def _offline_eval(self, ng, obs, prevact):
+    """No-gradient diagnostics for the offline test. For jump lengths of 1, 4
+    and 16 base units: chain K=8 real-action macros from a real start, each
+    from the previous sampled prediction, and compare with rolling the 1-step
+    RSSM forward with the same actions. Per chain position: error, std,
+    calibration (error / variance, 1 = honest), error on the sharpest vs the
+    widest half of features, z KL, head disagreement for real vs random
+    macros (epistemic signal), and reward readout error at the first jump."""
+    B, L = obs['is_first'].shape
+    K, P = 8, 4
+    D = self.deter
+    g = lambda x, t: x[jnp.arange(B)[:, None], t]
+    bidx = jnp.arange(B)[:, None, None]
+    gstep = self.gamma ** self.dt
+    mets = {}
+    for tau in (1, 4, 16):
+      d = max(1, int(round(tau / self.dt)))
+      if K * d > L - 1 or d > self.dmax:
+        continue
+      span = K * d
+      v = jax.random.uniform(nj.seed(), (B, P))
+      start = jnp.floor(v * (L - span)).astype(i32)
+      start = jnp.clip(start, 0, L - 1 - span)
+      sidx = start[..., None] + jnp.arange(1, span + 1)
+      valid = 1 - f32(obs['is_first'][bidx, sidx].any(-1))
+      mm = lambda x: (x * valid).sum() / jnp.maximum(valid.sum(), 1)
+      h, z = f32(g(ng['deter'], start)), f32(g(ng['stoch'], start))
+      ls = self._lsig0(h)
+      # 1-step RSSM rollout with the real actions.
+      acts = {k: x[bidx, sidx].reshape((B * P, span))
+              for k, x in prevact.items()}
+      carry = nn.cast(dict(deter=h.reshape((B * P, D)),
+                           stoch=z.reshape((B * P, self.stoch, self.classes))))
+      _, rfeat, _ = self.dyn.imagine(carry, acts, span, False)
+      rh = f32(sg(rfeat['deter'])).reshape((B, P, span, D))
+      dfull = jnp.full((B, P), d, i32)
+      for i in range(K):
+        t0 = start + i * d
+        t1 = t0 + d
+        macro = self._macro_at(prevact, t0, dfull, d)
+        mus, lss = self.jump_heads(h, ls, z, macro)
+        mus, lss = sg(mus), sg(lss)
+        e = self._rand_head((B, P))
+        mu, lsp = self._pick(mus, e), self._pick(lss, e)
+        lp = sg(self._prior_logit(mu, lsp))
+        h1 = f32(g(ng['deter'], t1))
+        err = (h1 - mu) ** 2
+        var = jnp.exp(2 * lsp)
+        med = jnp.median(lsp, -1, keepdims=True)
+        sharp = f32(lsp <= med)
+        pre = f'off{tau}/'
+        if i in (0, 1, 3, 7):
+          mets[pre + f'mse_{i + 1}'] = mm(err.mean(-1))
+          mets[pre + f'roll_{i + 1}'] = mm(((h1 - rh[:, :, (i + 1) * d - 1]) ** 2).mean(-1))
+          mets[pre + f'sig_{i + 1}'] = mm(jnp.exp(lsp).mean(-1))
+          mets[pre + f'calib_{i + 1}'] = mm((err / var).mean(-1))
+          mets[pre + f'mse_sharp_{i + 1}'] = mm((err * sharp).sum(-1) / sharp.sum(-1))
+          mets[pre + f'mse_wide_{i + 1}'] = mm((err * (1 - sharp)).sum(-1) / (1 - sharp).sum(-1))
+          post = self._zdist(g(ng['logit'], t1))
+          mets[pre + f'kl_{i + 1}'] = mm(post.kl(self._zdist(lp)))
+          mets[pre + f'dis_{i + 1}'] = mm(self._disagree(mus))
+        if i == 0:
+          rnd = jax.random.uniform(nj.seed(), macro.shape, f32, -1, 1)
+          rnd = rnd.at[..., -1].set(macro[..., -1])
+          mr, _ = self.jump_heads(h, ls, z, rnd)
+          mets[pre + 'dis_randmacro'] = mm(self._disagree(sg(mr)))
+          idx = t0[..., None] + jnp.arange(1, d + 1)
+          R = (f32(obs['reward'])[bidx, idx] * gstep ** jnp.arange(d)).sum(-1)
+          zs = self._zdist(lp).sample(nj.seed())
+          hs = self._sample_h(mu, lsp)
+          rp = f32(self.jrew(self._readin(h, z, macro, hs, zs, lsp), 2).pred())
+          hit = f32(R > 0.1)
+          mets[pre + 'rew_err'] = mm(jnp.abs(rp - R))
+          mets[pre + 'rew_err_hit'] = (jnp.abs(rp - R) * hit * valid).sum() / jnp.maximum((hit * valid).sum(), 1)
+        h = self._sample_h(mu, lsp)
+        ls = lsp
+        z = self._zdist(lp).sample(nj.seed())
+    return jax.tree.map(sg, mets)
+
   def _imagine_loss(self, repfeat, training):
     jc = self.jc
     H, W = int(jc.mgr_steps), int(jc.wkr_jumps)
@@ -661,7 +860,7 @@ class JumpyAgent(embodied.jax.Agent):
     stoch0 = sg(f32(repfeat['stoch'])).reshape((N, self.stoch, self.classes))
 
     def step(carry, j):
-      deter, stoch, goal, gcode = carry
+      deter, lsig, stoch, goal, gcode = carry
       fin = self._feat(deter, stoch)
       mdist = self.mgr(fin, 1)
       newcode = sg(mdist['goal'].sample(nj.seed()))
@@ -673,18 +872,25 @@ class JumpyAgent(embodied.jax.Agent):
       wact = sg(jax.tree.map(f32, wact))
       dur, tau = self._len2dur(wact['len'][:, 0])
       macro = self._macro_in(self._wcode(wact, dur), tau)
-      h1, z1, rew, con = self.jump_step(deter, stoch, macro)
-      h1, z1 = sg(h1), sg(z1)
-      wrew = cosine_max(goal, h1)
+      h1, ls1, z1, rew, con, dis = self.jump_step(deter, lsig, stoch, macro)
+      h1, ls1, z1, dis = sg(h1), sg(ls1), sg(z1), sg(dis)
+      # Epistemic penalty (design eq. 16): head disagreement, not the
+      # per-feature std, so the spread of unpredictable features is not
+      # punished, only steering into states the model does not know.
+      pen = self.unc_pen * dis
+      wrew = cosine_max(goal, h1) - pen
+      rew = rew - pen
       expl = self.goal_expl(h1)
       outs = dict(deter=deter, stoch=stoch, goal=goal, gcode=gcode,
                   wlen=wact['len'], wcode=wact[self.wkey], tau=tau,
-                  rew=sg(rew), con=sg(con), wrew=sg(wrew), expl=sg(expl))
-      return (h1, z1, goal, gcode), outs
+                  rew=sg(rew), con=sg(con), wrew=sg(wrew), expl=sg(expl),
+                  dis=dis, sig=jnp.exp(ls1).mean(-1))
+      return (h1, ls1, z1, goal, gcode), outs
 
-    init = (deter0, stoch0, jnp.zeros((N, self.deter), f32),
+    init = (deter0, self._lsig0(deter0), stoch0,
+            jnp.zeros((N, self.deter), f32),
             jnp.zeros((N, *self.gshape), f32))
-    (hl, zl, _, _), tr = nj.scan(step, init, jnp.arange(H * W), axis=0)
+    (hl, _, zl, _, _), tr = nj.scan(step, init, jnp.arange(H * W), axis=0)
     # tr: [J, N, ...] -> [N, J, ...]
     tr = jax.tree.map(lambda x: jnp.swapaxes(x, 0, 1), tr)
     J = H * W
@@ -723,7 +929,11 @@ class JumpyAgent(embodied.jax.Agent):
         'wkr/rew': wrew.mean(), 'wkr/ret': wret.mean(),
         'wkr/end_cos': wrew[:, -1].mean(), 'wkr/ent': went.mean(),
         'wkr/tau_mean': wtau.mean(), 'wkr/scale': wscale,
-        'wkr/tau_std': wtau.std()})
+        'wkr/tau_std': wtau.std(),
+        'unc/dis_first': tr['dis'][:, 0].mean(),
+        'unc/dis_last': tr['dis'][:, -1].mean(),
+        'unc/sig_first': tr['sig'][:, 0].mean(),
+        'unc/sig_last': tr['sig'][:, -1].mean()})
     hn = jnp.linalg.norm(alld, axis=-1)
     metrics.update({
         'diag/h_norm_0': hn[:, 0].mean(), 'diag/h_norm_W': hn[:, W].mean(),

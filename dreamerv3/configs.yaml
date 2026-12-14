@@ -68,6 +68,10 @@ defaults:
     reward_frac: 0.0
     reward_thresh: 0.0
 
+  # Offline jump-model test (dreamerv3/jumpy_offline.py): frozen 1-step world
+  # model + replay from a finished run, only the jump model trains.
+  offline: {data: '', updates: 30000, log_every: 500, regex: '^(enc|dyn)/'}
+
   run:
     steps: 1e10
     duration: 0
@@ -142,6 +146,12 @@ defaults:
       wkr_jumps: 4
       chain: 0
       chain_pairs: 8
+      offline: False
+      ens: 1
+      prob: False
+      sig_min: 1e-3
+      nll_beta: 0.5
+      unc_pen: 0.0
       lam: 0.95
       wkr_ent: 3e-4
       mgr_ent: 1e-3
@@ -2501,3 +2511,17 @@ srate4:
 jchain:
   agent.jumpy.chain: 8
   agent.jumpy.loss_scales.jump_chain: 1.0
+# 12-14 uncertainty-aware jump: per-feature Gaussian end state trained by
+# beta-NLL, log-std fed to the next jump (jprob); 5 heads whose disagreement
+# is penalised in imagination (jens).
+jprob:
+  agent.jumpy.prob: True
+jens:
+  agent.jumpy.ens: 5
+  agent.jumpy.unc_pen: 1.0
+# Offline jump-model test (dreamerv3/jumpy_offline.py). wd 0 so the frozen
+# world-model weights (zero gradient) do not decay.
+joffline:
+  agent.jumpy.offline: True
+  agent.opt.wd: 0.0
+  batch_length: 256
