@@ -157,12 +157,32 @@ class JumpyAgent(embodied.jax.Agent):
     # Manager over goal codes, worker over macro actions.
     self.mgr = embodied.jax.MLPHead(
         {'goal': gspace}, {'goal': 'onehot'}, **config.policy, name='mgr')
-    # Worker emits (len, M x A cosine code), eq. 2-4 of the design.
-    self.wkey = 'code'
-    wspace = {
-        'len': elements.Space(np.float32, (1,), -1, 1),
-        'code': elements.Space(np.float32, (self.codedim,), -1, 1)}
-    wout = {'len': 'bounded_normal', 'code': 'bounded_normal'}
+    # macro 'dct': worker emits the M x A cosine code (continuous control).
+    # macro 'repeat': worker picks one discrete action held for the jump;
+    # exactly the constant-action subset of the same code (12-12: the 40-dim
+    # continuous code + argmax gave the pin pad worker no usable gradient).
+    self.repeat = jc.get('macro', 'dct') == 'repeat'
+    # flat: no goals; the macro policy is trained on the jump model's task
+    # reward with gamma^tau discounting (diagnostic for the jump model alone).
+    self.flat = bool(jc.get('flat', False))
+    # Diagnostic: read imagined reward from the RSSM's one-step reward head
+    # at the jump's end state instead of the jump readout (exact for tau=1).
+    self.rew_rssm = bool(jc.get('rew_rssm', False))
+    self.img_rssm = bool(jc.get('img_rssm', False))
+    self.roll = bool(jc.get('roll', False))
+    if self.repeat:
+      assert len(self.akeys) == 1 and self.act_space[self.akeys[0]].discrete
+      self.wkey = 'act'
+      wspace = {
+          'len': elements.Space(np.float32, (1,), -1, 1),
+          'act': elements.Space(np.float32, (self.A,), 0, 1)}
+      wout = {'len': 'bounded_normal', 'act': 'onehot'}
+    else:
+      self.wkey = 'code'
+      wspace = {
+          'len': elements.Space(np.float32, (1,), -1, 1),
+          'code': elements.Space(np.float32, (self.codedim,), -1, 1)}
+      wout = {'len': 'bounded_normal', 'code': 'bounded_normal'}
     self.wkr = embodied.jax.MLPHead(wspace, wout, **config.policy, name='wkr')
     self.mval = embodied.jax.MLPHead(scalar, **config.value, name='mval')
     self.wval = embodied.jax.MLPHead(scalar, **config.value, name='wval')
@@ -330,7 +350,23 @@ class JumpyAgent(embodied.jax.Agent):
 
   def _wcode(self, wact, dur):
     """Worker sample -> macro code [N, M*A]."""
-    return f32(wact['code'])
+    if not self.repeat:
+      return f32(wact['code'])
+    a = f32(wact['act'])
+    avec = jnp.repeat(a[:, None], self.dmax, 1)
+    return self.encode_macro(avec, dur)
+
+  def realize(self, code, dur):
+    """Project a code onto the macros the env can execute: decode every step
+    (argmax for discrete actions, clip for continuous) and re-encode. The jump
+    model only ever sees realizable codes, so the worker cannot drive it off
+    the data with codes no action sequence produces (h1318: imagined reward
+    1.9/goal vs 0.003 real)."""
+    Dm = self.dmax
+    dec = jax.vmap(lambda j: self.decode_step(
+        code, dur, jnp.full_like(dur, j)))(jnp.arange(Dm))
+    avec = self._actvec(jax.tree.map(lambda x: jnp.swapaxes(x, 0, 1), dec))
+    return self.encode_macro(avec, dur)
 
   def _macro_in(self, code, tau):
     lo, hi = math.log(self.tau_lo), math.log(self.tau_hi)
@@ -411,7 +447,10 @@ class JumpyAgent(embodied.jax.Agent):
     h = self._sample_h(mu, ls)
     z = sg(self._zdist(self._prior_logit(mu, ls)).sample(nj.seed()))
     rin = self._readin(deter, stoch, macro, h, z, ls)
-    rew = f32(self.jrew(rin, 1).pred())
+    if self.rew_rssm:
+      rew = f32(self.rew(self.feat2tensor({'deter': h, 'stoch': z}), 1).pred())
+    else:
+      rew = f32(self.jrew(rin, 1).pred())
     con = f32(self.jcon(rin, 1).prob(1))
     return h, ls, z, rew, con, self._disagree(mus)
 
@@ -458,6 +497,8 @@ class JumpyAgent(embodied.jax.Agent):
 
     gcode = sample(self.mgr(fin, bdims=1))['goal']
     goal = jnp.where(need_goal[:, None], self.goal_decode(gcode), hrl['goal'])
+    if self.flat:
+      goal = jnp.zeros_like(goal)
     win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
     wact = sample(self.wkr(win, bdims=1))
     dur_new, _ = self._len2dur(wact['len'][:, 0])
@@ -592,7 +633,7 @@ class JumpyAgent(embodied.jax.Agent):
     metrics['goal/self_cos'] = cosine_max(sg(self.goal_decode(gmode)), gd).mean()
 
     # --- Imagination: mgr_steps goals x wkr_jumps jumps.
-    il, im = self._imagine_loss(repfeat, training)
+    il, im = self._imagine_loss(repfeat, training, obs)
     losses.update(il)
     metrics.update(im)
 
@@ -767,9 +808,18 @@ class JumpyAgent(embodied.jax.Agent):
           f32(h0), self._stoch_flat(z0), goal], -1))
       pol = self.wkr(win, 2)
       tlen = self._dur2len(dur)[..., None] * 0.999
-      logp = (pol['len'].logp(sg(tlen)) +
-              pol['code'].logp(sg(jnp.clip(code, -0.999, 0.999))))
-      norm = self.codedim + 1.0
+      if self.repeat:
+        lead = code.shape[:-1]
+        a0 = self.decode_step(
+            code.reshape((-1, code.shape[-1])), dur.reshape(-1),
+            jnp.zeros((int(np.prod(lead)),), i32))[self.akeys[0]]
+        tact = jax.nn.one_hot(a0.reshape(lead), self.A, dtype=f32)
+        logp = pol['len'].logp(sg(tlen)) + pol['act'].logp(sg(tact))
+        norm = 2.0
+      else:
+        logp = (pol['len'].logp(sg(tlen)) +
+                pol['code'].logp(sg(jnp.clip(code, -0.999, 0.999))))
+        norm = self.codedim + 1.0
       losses['her'] = -logp * valid / norm
       metrics['her/logp'] = logp.mean()
     return losses, metrics
@@ -855,7 +905,7 @@ class JumpyAgent(embodied.jax.Agent):
         z = self._zdist(lp).sample(nj.seed())
     return jax.tree.map(sg, mets)
 
-  def _imagine_loss(self, repfeat, training):
+  def _imagine_loss(self, repfeat, training, robs=None):
     jc = self.jc
     H, W = int(jc.mgr_steps), int(jc.wkr_jumps)
     B, T = repfeat['deter'].shape[:2]
@@ -871,19 +921,60 @@ class JumpyAgent(embodied.jax.Agent):
       isnew = (j % W) == 0
       gcode = jnp.where(isnew, newcode, gcode)
       goal = jnp.where(isnew, sg(self.goal_decode(newcode)), goal)
+      if self.flat:
+        goal = jnp.zeros_like(goal)
       win = nn.cast(jnp.concatenate([f32(fin), f32(goal)], -1))
       wact = sample(self.wkr(win, 1))
       wact = sg(jax.tree.map(f32, wact))
       dur, tau = self._len2dur(wact['len'][:, 0])
-      macro = self._macro_in(self._wcode(wact, dur), tau)
-      h1, ls1, z1, rew, con, dis = self.jump_step(deter, lsig, stoch, macro)
+      macro = self._macro_in(
+          sg(self.realize(self._wcode(wact, dur), dur)), tau)
+      ls1 = self._lsig0(deter)
+      dis = jnp.zeros(deter.shape[:-1], f32)
+      if self.roll:
+        # Macro executed inside the RSSM: dur base-rate steps of the held
+        # action, reward summed with per-step discount, state frozen after
+        # dur (fixed dmax-step loop, masked). No jump model in imagination.
+        aint = jnp.argmax(wact['act'], -1).astype(i32)
+        gstep = self.gamma ** self.dt
+        def inner(c, j):
+          h, z, acc, cont = c
+          _, (f, _) = self.dyn.imagine(
+              nn.cast(dict(deter=h, stoch=z)),
+              {self.akeys[0]: aint}, 1, training, single=True)
+          hn, zn = f32(f['deter']), f32(f['stoch'])
+          inp = self.feat2tensor(dict(deter=hn, stoch=zn))
+          r = f32(self.rew(inp, 1).pred())
+          cn = f32(self.con(inp, 1).prob(1))
+          live = f32(j < dur)
+          acc = acc + live * cont * (gstep ** f32(j)) * r
+          cont = cont * (live * cn + (1 - live))
+          h = jnp.where(live[:, None] > 0, hn, h)
+          z = jnp.where(live[:, None, None] > 0, zn, z)
+          return (h, z, acc, cont), None
+        n0 = deter.shape[0]
+        (h1, z1, rew, con), _ = nj.scan(
+            inner, (f32(deter), f32(stoch), jnp.zeros((n0,), f32),
+                    jnp.ones((n0,), f32)),
+            jnp.arange(self.dmax), axis=0)
+      elif self.img_rssm:
+        # Diagnostic (repeat macros, tau = 1 only): step the RSSM itself,
+        # i.e. exactly DreamerV3's imagination, instead of the jump model.
+        aint = jnp.argmax(wact['act'], -1).astype(i32)
+        c1, (f1, _) = self.dyn.imagine(
+            nn.cast(dict(deter=deter, stoch=stoch)),
+            {self.akeys[0]: aint}, 1, training, single=True)
+        h1, z1 = f32(f1['deter']), f32(f1['stoch'])
+        inp1 = self.feat2tensor(dict(deter=h1, stoch=z1))
+        rew = f32(self.rew(inp1, 1).pred())
+        con = f32(self.con(inp1, 1).prob(1))
+      else:
+        h1, ls1, z1, rew, con, dis = self.jump_step(deter, lsig, stoch, macro)
       h1, ls1, z1, dis = sg(h1), sg(ls1), sg(z1), sg(dis)
-      # Epistemic penalty (design eq. 16): head disagreement, not the
-      # per-feature std, so the spread of unpredictable features is not
-      # punished, only steering into states the model does not know.
+      # Epistemic penalty (design eq. 16): head disagreement only.
       pen = self.unc_pen * dis
-      wrew = cosine_max(goal, h1) - pen
       rew = rew - pen
+      wrew = rew if self.flat else cosine_max(goal, h1) - pen
       expl = self.goal_expl(h1)
       outs = dict(deter=deter, stoch=stoch, goal=goal, gcode=gcode,
                   wlen=wact['len'], wcode=wact[self.wkey], tau=tau,
@@ -929,6 +1020,27 @@ class JumpyAgent(embodied.jax.Agent):
     losses['wkr_pol'] = -(wlogp * sg(wadv) + float(jc.wkr_ent) * went)
     wvl = self.wval(wfeat[:, :W], 2).loss(sg(wret))
     losses['wkr_val'] = wvl
+    # Replay value loss (DreamerV3's repval): in flat mode the worker critic
+    # is the task value, so also fit it to lambda-returns of the real reward
+    # along the replay window. This is how DV3 spreads a rare reward before
+    # imagination ever reaches it.
+    if self.flat and self.scales.get('wkr_repval', 0) and robs is not None:
+      rd = sg(f32(repfeat['deter']))
+      rs = sg(f32(repfeat['stoch']))
+      rfeat = nn.cast(jnp.concatenate([
+          f32(self._feat(rd, rs)), jnp.zeros((B, T, self.deter), f32)], -1))
+      rv = f32(self.wslow(rfeat, 2).pred())  # [B, T]
+      nxt_first = f32(robs['is_first'][:, 1:])
+      rrew = f32(robs['reward'][:, 1:]) * (1 - nxt_first)
+      rdisc = (self.gamma ** self.dt) * (
+          1 - f32(robs['is_terminal'][:, 1:])) * (1 - nxt_first)
+      rret = lambda_return(rrew, rdisc, rv, lam)  # [B, T-1]
+      rvl = self.wval(rfeat[:, :-1], 2).loss(sg(rret))  # [B, T-1]
+      # Pad to [B, T] (zero for the last step) like the other losses.
+      losses['wkr_repval'] = jnp.concatenate(
+          [rvl, jnp.zeros_like(rvl[:, :1])], 1) * (T / (T - 1))
+      metrics['wkr/repval_ret'] = rret.mean()
+      metrics['wkr/repval_ret_max'] = rret.max()
     metrics.update({
         'wkr/rew': wrew.mean(), 'wkr/ret': wret.mean(),
         'wkr/end_cos': wrew[:, -1].mean(), 'wkr/ent': went.mean(),
