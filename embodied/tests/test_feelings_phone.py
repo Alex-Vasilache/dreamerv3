@@ -181,3 +181,24 @@ def test_runner_defaults_to_feelings():
   emo = r.emotion
   r._install_emotion(pol)
   assert r.emotion is emo and emo.readout.v_prev is not None
+
+
+def test_camera_gaze_reaches_the_face():
+  """With a camera the face gets where the retina looks, with or without
+  emotion heads, whoever moves the gaze; without one nothing changes."""
+  from dreamerv3.deploy.numpy_vision import Eye
+  from dreamerv3.deploy.policy_runner import PolicyRunner
+  r = PolicyRunner()
+  assert r.emotion_state is None
+  r.eye = Eye()
+  assert r.emotion_state is None   # no camera frame yet
+  r.eye.set_frame(np.zeros((192, 192, 3), np.uint8))
+  r.eye.move([1.0, -1.0])
+  st = r.emotion_state
+  assert np.allclose(st['gaze'], r.eye.gaze) and st['gaze'][0] > 0 > st['gaze'][1]
+  r._theta = 0.1                   # leaning screen side down
+  r.emotion_state = dict(valence=0.2)
+  st = r.emotion_state
+  assert st['valence'] == 0.2 and st['cam_up'] == -0.1
+  r.eye = None
+  assert r.emotion_state == dict(valence=0.2)

@@ -155,7 +155,7 @@ class PolicyRunner:
     # every FEEL_EVERY steps from the rewards since, empowerment on a thread
     # of its own every EMPOWER_S so the control tick never waits for it.
     self.emotion = None
-    self.emotion_state = None
+    self._emotion_state = None
     self._feel = [0.0, 0, False, 0.0, 0.0]  # discounted reward sum, steps, a reset, max pain, reward sum
     self._emo_lock = threading.Lock()
     self._emo_thread = None
@@ -381,7 +381,7 @@ class PolicyRunner:
       with self._emo_lock:
         sig = emo.step(deter, logit, stoch, acc[0], is_first=acc[2],
                        steps=acc[1], pain=min(acc[3], 1.0))
-      self.emotion_state = dict(
+      self._emotion_state = dict(
           valence=sig['face_valence'], arousal=sig['arousal'],
           dominance=sig['dominance'], td=sig['td'], value=sig['value'],
           surprise=sig['surprise'], unexpected=sig['unexpected'],
@@ -416,7 +416,7 @@ class PolicyRunner:
       with self._emo_lock:
         sig = emo.step(deter, logit, stoch, reward, is_first=self.was_first)
       who = self.emotion_cfg.get('voice_id')
-      self.emotion_state = dict(
+      self._emotion_state = dict(
           model='feelings', P=sig['P'], A=sig['A'], D=sig['D'],
           DA=sig['dopamine'], NA=sig['noradrenaline'], **{'5HT': sig['serotonin']},
           ACh=sig['acetylcholine'],
@@ -451,7 +451,7 @@ class PolicyRunner:
       with self._emo_lock:
         sig = emo.step(deter, logit, stoch, reward, pain, is_first=acc[2],
                        steps=acc[1], eff_deter=self._eff_deter)
-      self.emotion_state = dict(
+      self._emotion_state = dict(
           valence=sig['pleasure'], pleasure=sig['pleasure'],
           arousal=sig['arousal'], dominance=sig['dominance'],
           mood=sig['mood'], pain=pain, threat=sig['threat'],
@@ -686,13 +686,32 @@ class PolicyRunner:
     except Exception as e:  # noqa: BLE001
       print('dreamerBridge: efference failed: %s' % e)
 
+  @property
+  def emotion_state(self):
+    """What the face page gets. With a camera, also `gaze`: where the retina
+    looks in the frame now (x right, y up, in half frames), whoever moves it
+    (the policy here, or the trainer), and `cam_up` (the camera's axis
+    above the horizon, rad: a positive tilt leans the screen side down). Sent without emotion heads too. face.html turns it into
+    the direction the drawn eyes look."""
+    st = self._emotion_state
+    eye = self.eye
+    if eye is None or not eye.gaze_on or not eye.frames:
+      return st
+    g = eye.gaze   # replaced whole by Eye.move, so this read is consistent
+    return dict(st or {}, gaze=[float(g[0]), float(g[1])],
+                cam_up=-float(self._theta or 0.0))
+
+  @emotion_state.setter
+  def emotion_state(self, state):
+    self._emotion_state = state
+
   def _fast_affect(self):
     """Refresh the fast parts of emotion_state every control step: pain,
     its share of arousal and valence, and the body. The world-model signals
     update every FEEL_EVERY steps; pain is a sensation and reaches the face
     at once (a bumper hit used to wait up to FEEL_EVERY steps; FACE_MATHS.md
     section 6). A new dict each time: the web thread reads it unlocked."""
-    st = self.emotion_state
+    st = self._emotion_state
     if st and st.get('model') == 'v2':
       # v2: pain reaches the face through pleasure's outcome term, which
       # feel() fades in every step; refresh it from the current statistics.
@@ -701,7 +720,7 @@ class PolicyRunner:
         p = emo.pleasure_now()
         st = dict(st, valence=p, pleasure=p, mood=p,
                   pain=min(float(self.pain[0]), 1.0), **self._body_state())
-        self.emotion_state = st
+        self._emotion_state = st
       return
     if not st or st.get('drive') is None:
       return
@@ -712,7 +731,7 @@ class PolicyRunner:
               valence=float(min(1.0, max(-1.0, st['base_valence'] - hurt))),
               arousal=float(1.0 / (1.0 + np.exp(-(st['drive'] + pw * 3.0 * pain) / 2.0))),
               **self._body_state())
-    self.emotion_state = st
+    self._emotion_state = st
 
   def prepare(self):
     """Run the observation-independent half of the next step now.
@@ -789,7 +808,7 @@ class PolicyRunner:
     while the mood is low (distress, a plateau: Aston-Jones & Cohen 2005's
     tonic mode), narrower with pain (do what is known to work)."""
     k = float(self.affect.get('explore', 0.0))
-    st = self.emotion_state
+    st = self._emotion_state
     if not k or not st:
       return 1.0
     scale = 1.0 + k * st['arousal'] * max(0.0, -st['mood']) - k * self.pain[0]
@@ -802,7 +821,7 @@ class PolicyRunner:
     positive wheel command drives forward, the way to catch a forward
     lean. The app calls this between act() and limit()."""
     vig, catch = (float(self.affect.get(k, 0.0)) for k in ('vigour', 'catch'))
-    st = self.emotion_state
+    st = self._emotion_state
     if vig and st:
       g = 1.0 + vig * st['arousal'] * max(0.0, st['valence'])
       act = [a * g for a in act]

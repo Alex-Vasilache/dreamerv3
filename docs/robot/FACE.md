@@ -251,3 +251,47 @@ dreamerv3/deploy/numpy_policy.py` (policy_runner now needs numpy_policy's
 `finish(is_first=)`), and `adb push tools/robot/face/face.html
 /sdcard/Android/data/jp.oist.abcvlib.dreamerBridge/files/face.html`. The
 trainer needs `--env.robot.weights_emotion True`.
+
+## The eyes look where the camera looks (2026-12-15)
+
+With a camera policy the drawn eyes follow the camera's gaze, not the page's
+affect-driven choice (kept for policies without a camera). The phone sends
+`gaze` (where the retina looks in the frame, x right, y up) and `cam_up` (the
+camera's axis above the horizon) in `emotion`, with or without emotion heads
+(`PolicyRunner.emotion_state`). `eyeGaze` in face.html turns it into the
+direction from the drawn eyes to the same point, the arena's `gaze_eye_shift`
+in the phone's own frame:
+
+- the gaze pixel becomes a ray from the camera (56.8 deg across the square
+  frame, `?camfov=`), taken out to the floor or to `?gazedist=` (1 m);
+- the direction to that point is taken from where the eyes are on the screen,
+  ~7 cm below the camera in the face-only view (`?screenh= ?camx= ?camy=`, mm);
+- x flips: the robot's left is the viewer's right.
+
+One camera gives no depth, so a point off the floor is right only at the
+assumed distance; otherwise the vertical is off by about 7 cm x |1/true -
+1/assumed| (4 deg at 0.5 m, 2 deg at 2 m). The eyes follow in
+quick jumps, starting ~0.1 s after the gaze and there within ~0.25 s. Their travel on the screen is
+exaggerated, as in the arena, and stops at its edge. The bright spot in each
+eye stays centred while the eyes follow the camera: on a flat screen, eyes
+drawn straight ahead meet the viewer's from any side, and a shifted spot read
+as looking past the person (`?spot=1` shifts it). In the page's own glances it
+moves with the gaze. The gaze is the policy's action: nothing here
+tracks objects. `?camgaze=0` turns the link off. Checked on the
+robot (12-15, gaze steered from the Mac): the frame is upright and not
+mirrored, and the eyes turn to the right side. The camera's exact place on the
+phone and the field of view are not measured.
+
+**Alive in clean steps (same day).** Sub-LED creep flickered, and holding
+everything still looked dead, so motion now comes in whole-LED steps: a slow
+bob (about one LED up and down), small eye movements (one LED aside and back,
+every ~1-2 s, more when aroused) and eye centres on whole LEDs with hysteresis.
+Pleasure, arousal and dominance reshape the eyes in steps of ~0.04. The gaze
+has no timers: the eyes jump as soon as the target is more than 3 deg off (plus
+1.5x the target's own recent jitter), with a small corrective jump while the
+camera's gaze is still gliding. Edge
+LEDs are on, slightly dimmer (0.78) where the eye covers only about a third
+of them, or off; lone dots are removed and one-LED notches filled. The whole-eye
+brightness flicker is gone; instead each LED in the bright middle swells
+slightly at its own slow pace, none at the rim (`?shimmer=`, 0.08). `?still=0` brings the unsnapped motion back. The glow in each
+eye follows the eye's own shape and fades to its rim.

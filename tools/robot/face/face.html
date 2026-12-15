@@ -25,7 +25,12 @@
    shows P/A/D in fixed slots. ?voice=arena (default) | babble (the 11-06
    voice); ?loud=gated (default, the arena videos') | soft
    (arena.voice_from_pad); ?who=0|1|none (VOICE_ID); ?pad=0 hides the
-   numbers; ?turnlook= gain of the wheels' turn on the gaze (0, off). */
+   numbers; ?turnlook= gain of the wheels' turn on the gaze (0, off).
+   With a camera policy the eyes look where the camera's gaze points
+   (`gaze`, see eyeGaze): ?camgaze=0 turns that off; ?gazedist= assumed
+   distance of what it looks at (1 m); ?camfov= degrees across the square
+   frame (56.8); ?camx= ?camy= the camera from the top middle of the screen
+   (mm, robot's right / up: 0, 6); ?screenh= screen height (mm, 127.9). */
 :root {
   --stage: #030507; --panel: #0f1318; --raised: #161b22; --line: #232b35;
   --ink: #dfe5ec; --dim: #8b96a3; --faint: #56616d;
@@ -126,9 +131,11 @@ canvas.inst { display: block; width: 100%; }
   // numbers on screen and the voice, as in the arena videos.
   const FEEL = ['P', 'A', 'D', 'DA', 'NA', '5HT', 'ACh'];
   const feel = {};
-  let voiceId = null;
+  let voiceId = null, camGaze = null, camUp = 0;
   function setState(e) {
     if (!e) return;
+    camGaze = Array.isArray(e.gaze) && e.gaze.length === 2 && e.gaze.every(isFinite) ? e.gaze : null;
+    camUp = typeof e.cam_up === 'number' && isFinite(e.cam_up) ? e.cam_up : 0;
     lastMsg = performance.now();
     for (const k of AFFECT.concat(BODY))
       if (typeof e[k] === 'number' && isFinite(e[k])) { target[k] = e[k]; has[k] = true; if (!(k in mid)) mid[k] = e[k]; }
@@ -411,6 +418,14 @@ canvas.inst { display: block; width: 100%; }
   }
   const kick = (name, dv) => { if (springs[name]) springs[name].v += dv; };
 
+  // Alive, in clean steps (Alex 12-15): motion is never sub-LED creep, which
+  // flickers. hold() keeps a value until it has moved by `band`; ledge() keeps
+  // a position on one LED until it is clearly nearer another. The slow bob and
+  // the small eye movements are sized to step whole LEDs. ?still=0: unsnapped.
+  const STILL = q.get('still') !== '0', held = {};
+  const hold = (n, x, band) => !STILL || held[n] === undefined || Math.abs(x - held[n]) > band ? (held[n] = x) : held[n];
+  const ledge = (n, x) => !STILL ? x : held[n] === undefined || Math.abs(x - held[n]) > 0.75 ? (held[n] = Math.round(x)) : held[n];
+
   // ---- the face: two eyes on an LED matrix ---------------------------------
   const cv = document.getElementById('face'), ctx = cv.getContext('2d');
   const COLS = Math.round(clamp(num('grid', 44), 16, 80));
@@ -449,7 +464,7 @@ canvas.inst { display: block; width: 100%; }
     // this is the eye; as H grows the slit splits from the outer end into
     // two strokes meeting at the nose.
     const cl = e.H * Math.max(0, Math.min(1, (e.hw - u) / (2 * e.hw)));
-    const dy0 = y - e.cy, dy = dy0 - Math.sign(dy0) * cl;
+    const dy0 = y - e.cy, dy = dy0 - (dy0 < 0 ? -cl : cl);   // (row 0 too: no middle stroke)
     const ax = Math.abs(dx0) - (e.hw - e.r), ay = Math.abs(dy) - (e.hh - e.r);
     if (ax > e.r || ay > e.r) return false;
     if (ax > 0 && ay > 0 && ax * ax + ay * ay > e.r * e.r) return false;
@@ -467,9 +482,10 @@ canvas.inst { display: block; width: 100%; }
   // (Bahill, Clark & Stark 1975; 35 deg per gaze unit); within a fixation,
   // microsaccades (Poisson, 1.5/s, ~0.4 deg, correcting 60% of the error)
   // and a slow drift (0.2 deg/s). In the arena the target is the policy's
-  // gaze action; the phone's policy has none, so it is the face page's own
-  // affect-driven choice above (and optionally the wheels' turn).
-  const TURNLOOK = num('turnlook', 0);
+  // gaze action; here too for a camera policy (eyeGaze below). A policy
+  // without a camera has none, so it is the face page's own affect-driven
+  // choice (and optionally the wheels' turn).
+  const TURNLOOK = num('turnlook', 0), SPOT = num('spot', 0), SHIMMER = num('shimmer', 0.08);
   const OC = { thresh: 0.06, deg: 35, refrMean: 0.25, microRate: 1.5, microU: 0.4 / 35, driftU: 0.2 / 35 };
   const ocu = window.__eye = { eye: [0, 0], t: 0, last: -1e9, sac: null, wait: 0.2, saccades: 0, micro: 0 };
   const randn = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
@@ -478,9 +494,26 @@ canvas.inst { display: block; width: 100%; }
     const amp = Math.hypot(to[0] - ocu.eye[0], to[1] - ocu.eye[1]) * OC.deg;
     ocu.sac = [ocu.eye.slice(), to.slice(), ocu.t, Math.max(1e-3, (21 + 2.2 * amp) / 1000)];
   }
+  // Snapped mode: no timers. The eye jumps as soon as the (smoothed) target is
+  // more than 3 deg off, plus the target's own jitter, so a noisy gaze does
+  // not make it dance. While the camera's gaze is still gliding a small
+  // corrective jump follows, as in real eyes.
+  const tgtLP = [0, 0]; let jit = 0;
   function ocuStep(tgt, dt) {
     ocu.t += dt;
     const e = ocu.eye;
+    if (STILL && !ocu.sac) {
+      const k = 1 - Math.exp(-dt / 0.06), lead = [0, 1].map(i => tgt[i] - tgtLP[i]);
+      for (let i = 0; i < 2; i++) tgtLP[i] += lead[i] * k;
+      const dev = Math.min(Math.hypot(...lead), 5 / OC.deg);
+      const off = Math.hypot(tgtLP[0] - e[0], tgtLP[1] - e[1]);
+      if (off > 3 / OC.deg + 1.5 * jit) {
+        ocuJump(tgt); tgtLP[0] = tgt[0]; tgtLP[1] = tgt[1];
+        ocu.last = ocu.t; ocu.saccades++; kick('wide', -1.5);
+      }
+      jit += (dev - jit) * (1 - Math.exp(-dt / 1));
+      return ocu.eye;
+    }
     if (ocu.sac) {
       const [p0, p1, t0, dur] = ocu.sac, s = Math.min(1, (ocu.t - t0) / dur), m = 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5;
       ocu.eye = [p0[0] + (p1[0] - p0[0]) * m, p0[1] + (p1[1] - p0[1]) * m];
@@ -500,9 +533,38 @@ canvas.inst { display: block; width: 100%; }
     return ocu.eye;
   }
 
-  let effortLP = 0, aRise = 0, startleAt = -1e9, hurtHigh = false, halfAt = -1e9, phase = 0, blinkAt = 0, blinkT = 1, sacAt = 0, gaze = [0, 0], prevA = 0.4, prevTd = 0, prevPain = 0, flash = 0;
+  // The camera's gaze point as the direction the drawn eyes must look to see
+  // the same thing (the arena's gaze_eye_shift, in the phone's own frame:
+  // x = the robot's right, y = up the screen, z = out of it; camera and eyes
+  // both sit in the screen's plane and look along z). The gaze ray is taken
+  // out to where it meets the floor, at most ?gazedist; one camera gives no
+  // depth, so for anything else that distance is an assumption, off by about
+  // (camera-to-eye offset) x |1/true - 1/assumed|. Returns eye units (35 deg),
+  // in page axes: +x is the viewer's right, the robot's LEFT, so x flips;
+  // +y is down.
+  const CAM = { on: q.get('camgaze') !== '0', far: Math.max(0.1, num('gazedist', 1)),
+    th: Math.tan(num('camfov', 56.8) / 2 * Math.PI / 180), x: num('camx', 0) / 1000, y: num('camy', 6) / 1000,
+    h: 0.12, screenH: num('screenh', 127.9) / 1000 };
+  function eyeGaze(g, camUp, eyeX, eyeY) {   // eyeX, eyeY: the eyes' middle (m) from the camera
+    const u = [g[0] * CAM.th, g[1] * CAM.th, 1], n = Math.hypot(...u);
+    const up = (u[1] * Math.cos(camUp) + Math.sin(camUp)) / n;   // the ray's rise, per metre
+    const r = up < -1e-3 ? Math.min(CAM.far, CAM.h / -up) : CAM.far;
+    const v = [u[0] * r / n - eyeX, u[1] * r / n - eyeY, u[2] * r / n];
+    const right = Math.atan2(v[0], v[2]), elev = Math.atan2(v[1], Math.hypot(v[0], v[2]));
+    return [-right * 180 / Math.PI / OC.deg, -elev * 180 / Math.PI / OC.deg];
+  }
+  window.__eyeGaze = eyeGaze;
+  // The eyes' middle from the camera (m), from where this page draws them.
+  function eyeOffset() {
+    const m = CAM.screenH / Math.max(screen.height, 1), r = cv.getBoundingClientRect();
+    const top = Math.max(0, window.outerHeight - window.innerHeight);   // a browser's bars; 0 in the app
+    return [-((r.left + r.width / 2) - screen.width / 2) * m - CAM.x, -(top + r.top + r.height / 2) * m - CAM.y];
+  }
+
+  let fid = [0, 0], effortLP = 0, aRise = 0, startleAt = -1e9, hurtHigh = false, halfAt = -1e9, phase = 0, blinkAt = 0, blinkT = 1, sacAt = 0, gaze = [0, 0], prevA = 0.4, prevTd = 0, prevPain = 0, flash = 0;
   function drawFace(dt, ms) {
-    const v = clamp(mid.valence, -1, 1), a = clamp(mid.arousal, 0, 1), d = clamp(mid.dominance, -1, 1);
+    const aRaw = clamp(mid.arousal, 0, 1);
+    const v = hold('v', clamp(mid.valence, -1, 1), 0.04), a = hold('a', aRaw, 0.04), d = hold('d', clamp(mid.dominance, -1, 1), 0.04);
     const p = clamp(mid.pain, 0, 1), td = clamp(mid.td_valence || 0, -1, 1);
     // Pain's shape sits on the negative end of pleasure (2026-11-12): below
     // -0.6 the sad eyes squint, then split into > < at -1. A hard hit drives
@@ -514,10 +576,10 @@ canvas.inst { display: block; width: 100%; }
     // Phasic events, on top of the tonic state: a startle when arousal jumps,
     // a bounce and a flash for a good surprise in value, a flinch for a bad one
     // or a sudden hurt.
-    const da = (a - prevA) / Math.max(dt, 1e-3); prevA = a;
+    const da = (aRaw - prevA) / Math.max(dt, 1e-3); prevA = aRaw;
     // a startle: arousal climbing fast into the upper half (not its jitter)
     aRise = da > 0 ? aRise + da * dt : Math.max(0, aRise - dt);
-    if (aRise > 0.3 && a > 0.65 && ms - startleAt > 3000) {
+    if (aRise > 0.3 && aRaw > 0.65 && ms - startleAt > 3000) {
       startleAt = ms; aRise = 0; kick('wide', 3); voice.event('startle', mid);
     }
     if (td - prevTd > 0.35 && td > 0.3) { kick('bounce', 3); flash = Math.max(flash, 0.6); voice.event('good', mid); }
@@ -545,7 +607,13 @@ canvas.inst { display: block; width: 100%; }
     // Optional: look where the wheels turn (?turnlook=gain; the robot's left
     // is the viewer's right, +x). Off by default: the wheel sign is per robot.
     const turn = TURNLOOK && has.act_l ? TURNLOOK * clamp((mid.act_r - mid.act_l) / 2, -1, 1) : 0;
-    const [gx, gy] = ocuStep([clamp(gaze[0] + turn, -1.6, 1.6), gaze[1]], dt);
+    const look = CAM.on && camGaze ? eyeGaze(camGaze, camUp, ...eyeOffset()) : null;
+    const [gx, gy] = ocuStep(look || [clamp(gaze[0] + turn, -1.6, 1.6), gaze[1]], dt);
+    // Looking at a real point, the eyes travel much further (the arena: 18
+    // and 16 of 64 screen widths at 35 deg; sideways 0.2 here, so the larger
+    // eyes stay on the screen at the gaze's limit, 15 deg), eased in and out.
+    const link = sp('link', look ? 1 : 0, 8);
+    const mx = lerp(2.2, cols * 0.2, link), my = lerp(1.6, cols * 16 / 64, link);
 
     // Tonic layer (docs/robot/FACE.md has the reasons). Valence is the
     // eyes' shape: the upper lid's slope and height for unhappy (the brow,
@@ -563,12 +631,12 @@ canvas.inst { display: block; width: 100%; }
     // Pain keeps the curved top, the shake and the stronger squeeze.
     const eRaw = has.act_l ? (Math.abs(mid.act_l) + Math.abs(mid.act_r ?? mid.act_l)) / 2 : 0;
     effortLP += (eRaw - effortLP) * (1 - Math.exp(-dt / 0.12));
-    const ef = sp('effort', clamp((effortLP - 0.2) / 0.5, 0, 1), 30);
+    const ef = sp('effort', hold('ef', clamp((effortLP - 0.2) / 0.5, 0, 1), 0.12), 30);
     const efl = ef * (1 - ps);   // on the lids, pain's squeeze wins
     phase += dt * (1.0 + 2.6 * a);
     const vn = Math.max(0, -v), dp = Math.max(0, d);
     const scale = sp('scale', 1 + 0.08 * d + 0.1 * (a - 0.5)) * (1 + 0.06 * sp('bounce', 0, 9));
-    const rise = sp('rise', -d * 2.4 + 0.8 * Math.max(0, -v), 4) + Math.sin(phase) * 0.25;
+    const rise = sp('rise', -d * 2.4 + 0.8 * Math.max(0, -v), 4) + Math.sin(phase) * (STILL ? 0.95 : 0.25);
     const pq = sp('pq', ps, 45);   // pain's squint, fast to follow
     const shake = sp('shake', 0.6 * ps + Math.max(0, a - 0.85) * 2, 45) * Math.sin(ms * 0.06)
       + 0.15 * Math.max(0, ef - 0.6) * Math.sin(ms * 0.09);
@@ -597,36 +665,92 @@ canvas.inst { display: block; width: 100%; }
     // arousal (Vector: a washed-out face when bored). Pain is shape only
     // (2026-11-10: no red), effort brightens a little.
     const sat = sp('sat', 30 + 60 * a), light = (0.5 + 0.5 * sp('bright', 0.3 + 0.7 * a)) * (1 + flash) * (1 + 0.15 * ef)
-      * (1 + 0.04 * (Math.random() - 0.5) * (0.5 + a));   // a slight shimmer
+      * (STILL ? 1 : 1 + 0.04 * (Math.random() - 0.5) * (0.5 + a));   // a slight shimmer
     const [R, G, B] = hsl(188, sat, 60);
 
     // Geometry, in LED units, centred on the matrix. A blink squashes the
     // eye to a line that widens (Vector's), it is not a lid.
     const S = Math.min(cols, rows * 1.1) / 30 * scale;
-    const cx0 = (cols - 1) / 2 + gx * 2.2 + shake, cy0 = (rows - 1) / 2 + rise + gy * 1.6;
+    const cx0 = (cols - 1) / 2 + gx * mx, cy0 = (rows - 1) / 2 + rise + gy * my;
     const hw = 4.4 * S * (1 + 0.25 * blink) * (1 + 0.12 * pq) * (1 - 0.06 * ef), hh = 5.2 * S * open * (1 - 0.92 * blink);
     const gap = sp('gap', 6.6 + 0.5 * d, 4) * S;
+    const minH = !STILL ? 0.35 : chev > 0.1 ? 1 : 0.5;
     const eyes = [-1, 1].map(s => ({
       s, cx: cx0 + s * gap - gx * 0.35 * S * s, cy: cy0 + blink * 1.5 * S,
-      hw: hw * (1 - 0.06 * gx * s) * (1 - 0.05 * gy), hh: Math.max(0.35, hh), r: Math.min(hw, Math.max(0.35, hh)) * round,
-      top, tilt, bot, btilt, H: chev * 3.4 * S }));
+      hw: hw * (STILL ? 1 : 1 - 0.06 * gx * s) * (1 - 0.05 * gy), hh: Math.max(minH, hh), r: Math.min(hw, Math.max(minH, hh)) * round,
+      top, tilt, bot, btilt, H: chev * 3.4 * S * (STILL ? 1 - blink : 1) }));
+    // A gaze past what the screen has room for: the eyes stop at its edge.
+    const over = Math.max(0, eyes[1].cx + eyes[1].hw - (cols - 1)) - Math.max(0, eyes[0].hw - eyes[0].cx);
+    // (the shake and the blink's drop come after the snap to an LED)
+    // Small eye movements: now and then (more when aroused) one LED aside, or
+    // back; mostly back, so the gaze stays on its point on average.
+    if (STILL && Math.random() < dt * (0.5 + 0.8 * a)) {
+      fid = fid[0] || fid[1] ? [0, 0] : Math.random() < 0.7 ? [Math.random() < 0.5 ? -1 : 1, 0] : [0, Math.random() < 0.5 ? -1 : 1];
+    }
+    const pair = fid[0] + ledge('pair', (eyes[0].cx + eyes[1].cx) / 2 - over), apart = ledge('apart', (eyes[1].cx - eyes[0].cx) / 2);
+    for (const e of eyes) {
+      e.cx = pair + e.s * apart + shake;
+      e.cy = fid[1] + ledge('cy', cy0) + blink * 1.5 * S;
+    }
     // The gaze hotspot: brighter where the eyes look (no pupils, as Cozmo).
-    const hx = cx0 + gx * 2.5, hy = cy0 + gy * 2.5 - 1.5 * S;
+    // In the middle of the open eye for straight ahead, toward its rim in
+    // proportion to the angle, there at 28 deg (the camera frame's edge).
+    // Looking at a real point (camera link) it stays in the middle: eyes drawn
+    // straight out of a flat screen meet the viewer's from any side, so a
+    // shifted spot looks past whoever is there (Alex 12-15). The eyes' place
+    // on the screen shows the direction. ?spot=1 shifts it anyway.
+    const spot = e => {
+      const k = OC.deg / 28 * lerp(1, SPOT, clamp(link, 0, 1));
+      let x = gx * k, y = gy * k; const n = Math.hypot(x, y);
+      if (n > 1) { x /= n; y /= n; }
+      x = hold('sx', x, 0.04); y = hold('sy', y, 0.04);
+      const up = e.cy - e.hh * (1 - 2 * clamp(e.top, 0, 0.9)), dn = e.cy + e.hh * (1 - 2 * clamp(e.bot, 0, 0.9) * 0.5);
+      return [e.cx + x * e.hw * 0.75, (up + dn) / 2 + y * (dn - up) / 2 * 0.75];
+    };
 
     // Brightness of each LED: the share of its 3x3 samples inside an eye.
     const data = img.data; data.fill(0);
     const off = [-1 / 3, 0, 1 / 3];
     for (const e of eyes) {
+      const [hx, hy] = spot(e);
       const i0 = Math.max(0, Math.floor(e.cx - e.hw - 1)), i1 = Math.min(cols - 1, Math.ceil(e.cx + e.hw + 1));
       const j0 = Math.max(0, Math.floor(e.cy - e.hh - 1)), j1 = Math.min(rows - 1, Math.ceil(e.cy + e.hh + 1));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const cover = (i, j) => {
         let n = 0;
-        for (const oxs of off) for (const oys of off) {
-          const x = i + oxs, y = j + oys;
-          if (inside(x, y, e, e.s)) n += 1;
+        for (const oxs of off) for (const oys of off) if (inside(i + oxs, j + oys, e, e.s)) n += 1;
+        return n;
+      };
+      // Clean edges: an LED the eye covers at least half of is fully on, one
+      // it covers a third of is on slightly dimmer, the rest are off. Then no
+      // single dots: a bump of one LED goes, a notch of one is filled.
+      const nw = i1 - i0 + 3, lit = new Float32Array(nw * (j1 - j0 + 3)), at = (i, j) => (j - j0 + 1) * nw + i - i0 + 1;
+      const thin = e.hh <= 1 || e.H > 0.3;   // a blink's line, the > < strokes: left as they are
+      if (STILL) {
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const n = cover(i, j); lit[at(i, j)] = n >= 5 ? 1 : n >= (thin ? 2 : 3) ? 0.78 : 0;
         }
-        if (n < 0.05) continue;
-        const hs = 0.8 + 0.35 * Math.exp(-((i - e.cx - (hx - cx0)) ** 2 + (j - hy) ** 2) / (12 * S * S));
+        for (let pass = 0; pass < 2 && !thin; pass++) {
+          const was = lit.slice(), on = k => was[k] > 0 ? 1 : 0;
+          for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const k = at(i, j), m = on(k - 1) + on(k + 1) + on(k - nw) + on(k + nw);
+            if (was[k] && m < 2) lit[k] = 0; else if (!was[k] && m > 2) lit[k] = 0.78;
+          }
+        }
+        // nor one full LED in a dimmer row
+        const was = lit.slice(), full = k => was[k] === 1 ? 1 : 0;
+        for (let k = nw; k < was.length - nw; k++)
+          if (!thin && was[k] === 1 && full(k - 1) + full(k + 1) + full(k - nw) + full(k + nw) < 2) lit[k] = 0.78;
+      }
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const n = STILL ? 9 * lit[at(i, j)] : cover(i, j);
+        if (!n) continue;
+        // In the eye's own rounded-square shape, fading evenly to its rim.
+        const far = Math.min(1, Math.cbrt(Math.abs((i - hx) / e.hw) ** 3 + Math.abs((j - hy) / e.hh) ** 3) / 1.15);
+        const core = 0.5 + 0.5 * Math.cos(Math.PI * far);
+        // A slight shimmer in the bright part: each LED swells at its own slow
+        // pace (2-5 rad/s), none at the rim. Smooth, so it does not flicker.
+        const h = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453, rnd = h - Math.floor(h);
+        const hs = 0.76 + 0.37 * core + SHIMMER * core * Math.sin(ms / 1000 * (2 + 3 * rnd) + 40 * rnd);
         const k = (j * cols + i) * 4, w = Math.min(1, n / 9 * light * hs);
         data[k] = Math.max(data[k], R * w); data[k + 1] = Math.max(data[k + 1], G * w);
         data[k + 2] = Math.max(data[k + 2], B * w); data[k + 3] = 255;
@@ -649,7 +773,7 @@ canvas.inst { display: block; width: 100%; }
     ctx.drawImage(glow, ox - cell / 2 - cell, oy - cell / 2 - cell, (cols + 2) * cell, (rows + 2) * cell);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     // The LEDs, batched by brightness.
-    const LV = 8, paths = Array.from({ length: LV }, () => new Path2D());
+    const LV = 32, paths = Array.from({ length: LV }, () => new Path2D());
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const k = (j * cols + i) * 4, m = Math.max(data[k], data[k + 1], data[k + 2]);
       if (m < 6) continue;
