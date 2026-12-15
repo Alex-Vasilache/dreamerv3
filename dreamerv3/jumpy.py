@@ -128,6 +128,15 @@ class JumpyAgent(embodied.jax.Agent):
     self.smin = float(jc.get('sig_min', 1e-3))
     self.nll_beta = float(jc.get('nll_beta', 0.5))
     self.unc_pen = float(jc.get('unc_pen', 0.0))
+    self.wrew_tau = bool(jc.get('wrew_tau', False))
+    self.expl_mean = bool(jc.get('expl_mean', False))
+    self.expl_disc = bool(jc.get('expl_disc', False))
+    self.her_const = bool(jc.get('her_const', False))
+    # Penalty in the manager's task return; default = unc_pen. 0 leaves the
+    # manager free to pick goals in unfamiliar regions (where the novelty
+    # bonus points) while the worker still avoids uncertain macros.
+    upm = jc.get('unc_pen_mgr', -1.0)
+    self.unc_pen_mgr = self.unc_pen if float(upm) < 0 else float(upm)
     self.jumps = [nn.MLP(**jc.jump_mlp, name='jump' if e == 0 else f'jump{e}')
                   for e in range(self.ens)]
     self.jump_outs = [
@@ -195,12 +204,23 @@ class JumpyAgent(embodied.jax.Agent):
     self.mretnorm = embodied.jax.Normalize(**config.retnorm, name='mretnorm')
     self.wretnorm = embodied.jax.Normalize(**config.retnorm, name='wretnorm')
     self.eretnorm = embodied.jax.Normalize(**config.retnorm, name='eretnorm')
+    # Exploration critic (Director's expl value): bootstraps the novelty
+    # return past the imagined horizon. Without it (the 12-11..12-15 code)
+    # the exploration return is truncated after mgr_steps goals.
+    self.expl_critic = bool(jc.get('expl_critic', False))
+    if self.expl_critic:
+      self.evalue = embodied.jax.MLPHead(scalar, **config.value, name='eval')
+      self.eslow = embodied.jax.SlowModel(
+          embodied.jax.MLPHead(scalar, **config.value, name='eslow'),
+          source=self.evalue, **config.slowvalue)
 
     self.modules = [
         self.dyn, self.enc, self.dec, self.rew, self.con,
         *self.jumps, *self.jump_outs, self.jump_prior, self.jump_logit,
         self.jrew, self.jcon, self.genc, self.gdec,
         self.mgr, self.wkr, self.mval, self.wval]
+    if self.expl_critic:
+      self.modules.append(self.evalue)
     if jc.get('offline', False):
       # Offline jump-model test: only the jump model is optimized; the
       # 1-step world model is loaded from a finished run and stays frozen.
@@ -452,7 +472,7 @@ class JumpyAgent(embodied.jax.Agent):
     else:
       rew = f32(self.jrew(rin, 1).pred())
     con = f32(self.jcon(rin, 1).prob(1))
-    return h, ls, z, rew, con, self._disagree(mus)
+    return h, ls, z, rew, con, self._disagree(mus), mu
 
   def _readin(self, deter, stoch, macro, h1, z1, ls1):
     flat = lambda s: f32(s).reshape((*s.shape[:-2], -1))
@@ -559,6 +579,8 @@ class JumpyAgent(embodied.jax.Agent):
     if not self.offline:
       self.mslow.update()
       self.wslow.update()
+      if self.expl_critic:
+        self.eslow.update()
 
     out = {}
     if self.config.replay_context:
@@ -816,6 +838,14 @@ class JumpyAgent(embodied.jax.Agent):
         tact = jax.nn.one_hot(a0.reshape(lead), self.A, dtype=f32)
         logp = pol['len'].logp(sg(tlen)) + pol['act'].logp(sg(tact))
         norm = 2.0
+        if self.her_const:
+          # Only real macros that held one action are repeat-macro labels.
+          k0 = self.akeys[0]
+          ra = prevact[k0][bidx, idx]  # [B, P, Dm], actions of the macro
+          same = (ra == ra[..., :1]) | ~inwin
+          logp = logp * f32(same.all(-1))
+          metrics['her/const_frac'] = (f32(same.all(-1)) * valid).sum() / (
+              jnp.maximum(valid.sum(), 1))
       else:
         logp = (pol['len'].logp(sg(tlen)) +
                 pol['code'].logp(sg(jnp.clip(code, -0.999, 0.999))))
@@ -931,6 +961,7 @@ class JumpyAgent(embodied.jax.Agent):
           sg(self.realize(self._wcode(wact, dur), dur)), tau)
       ls1 = self._lsig0(deter)
       dis = jnp.zeros(deter.shape[:-1], f32)
+      hmean = None
       if self.roll:
         # Macro executed inside the RSSM: dur base-rate steps of the held
         # action, reward summed with per-step discount, state frozen after
@@ -969,13 +1000,23 @@ class JumpyAgent(embodied.jax.Agent):
         rew = f32(self.rew(inp1, 1).pred())
         con = f32(self.con(inp1, 1).prob(1))
       else:
-        h1, ls1, z1, rew, con, dis = self.jump_step(deter, lsig, stoch, macro)
+        h1, ls1, z1, rew, con, dis, hmean = self.jump_step(
+            deter, lsig, stoch, macro)
       h1, ls1, z1, dis = sg(h1), sg(ls1), sg(z1), sg(dis)
       # Epistemic penalty (design eq. 16): head disagreement only.
       pen = self.unc_pen * dis
-      rew = rew - pen
-      wrew = rew if self.flat else cosine_max(goal, h1) - pen
-      expl = self.goal_expl(h1)
+      # Goal reward: per jump by default; with wrew_tau, cosine x duration
+      # (the integral of Director's per-step reward, same units as the task
+      # reward, which the jump readout sums over the jump's steps). Per jump,
+      # short jumps collect more goal reward per second.
+      gr = cosine_max(goal, h1) * (tau if self.wrew_tau else 1.0)
+      wrew = rew - pen if self.flat else gr - pen
+      rew = rew - (pen if self.flat else self.unc_pen_mgr * dis)
+      # Novelty on the head mean, not on the sampled state: the goal AE only
+      # sees real states, so sampled per-feature noise would be paid as
+      # novelty (aleatoric noise, against unc_pen). expl_mean False = old.
+      expl = self.goal_expl(sg(hmean) if (
+          hmean is not None and self.expl_mean) else h1)
       outs = dict(deter=deter, stoch=stoch, goal=goal, gcode=gcode,
                   wlen=wact['len'], wcode=wact[self.wkey], tau=tau,
                   rew=sg(rew), con=sg(con), wrew=sg(wrew), expl=sg(expl),
@@ -1073,7 +1114,8 @@ class JumpyAgent(embodied.jax.Agent):
     concum = jnp.cumprod(jnp.concatenate([
         jnp.ones_like(concw[..., :1]), concw[..., :-1]], -1), -1)
     R = (self.gamma ** within * concum * rew).sum(-1)
-    E = (tr['expl'] * tr['tau']).reshape((N, H, W)).sum(-1)
+    E = (tr['expl'] * tr['tau']).reshape((N, H, W))
+    E = (self.gamma ** within * concum * E if self.expl_disc else E).sum(-1)
     mtau = tr['tau'].reshape((N, H, W)).sum(-1)
     mcon = concw.prod(-1)
     mdisc = (self.gamma ** mtau) * mcon
@@ -1083,18 +1125,49 @@ class JumpyAgent(embodied.jax.Agent):
     self.mval(mfeat[:, :1], 2)
     mv = f32(self.mslow(mfeat, 2).pred())
     mret = lambda_return(R, mdisc, mv, lam)
-    # Exploration return uses the same critic shape; kept separate.
-    ev = jnp.zeros_like(mv)
+    if self.expl_critic:
+      self.evalue(mfeat[:, :1], 2)
+      ev = f32(self.eslow(mfeat, 2).pred())
+    else:
+      ev = jnp.zeros_like(mv)
     eret = lambda_return(E, mdisc, ev, lam)
     _, mscale = self.mretnorm(mret, training)
     _, escale = self.eretnorm(eret, training)
-    madv = (mret - mv[:, :H]) / mscale + float(jc.expl_w) * eret / escale
+    madv = ((mret - mv[:, :H]) / mscale +
+            float(jc.expl_w) * (eret - ev[:, :H]) / escale)
+    if self.expl_critic:
+      losses['mgr_eval'] = self.evalue(mfeat[:, :H], 2).loss(sg(eret))
+      metrics['mgr/eval'] = ev.mean()
     mpol = self.mgr(mfeat[:, :H], 2)
     mcode = tr['gcode'][:, ::W]
     mlogp = mpol['goal'].logp(sg(mcode))
     ment = mpol['goal'].entropy()
     losses['mgr_pol'] = -(mlogp * sg(madv) + float(jc.mgr_ent) * ment)
     losses['mgr_val'] = self.mval(mfeat[:, :H], 2).loss(sg(mret))
+    # Manager replay value: discounting is per second (gamma ** tau), so the
+    # manager's value V(s) is a function of the state alone, independent of
+    # when goals switch, and lambda-returns of the real reward along the
+    # replay window (gamma ** dt per step) are targets for the same quantity.
+    # This is jrepval for the hierarchy: real reward reaches the manager
+    # critic before imagination ever predicts it.
+    if (not self.flat and self.scales.get('mgr_repval', 0)
+        and robs is not None):
+      rd = sg(f32(repfeat['deter']))
+      rs = sg(f32(repfeat['stoch']))
+      rfeat = self._feat(rd, rs)
+      rv = f32(self.mslow(rfeat, 2).pred())
+      nxt_first = f32(robs['is_first'][:, 1:])
+      rrew = f32(robs['reward'][:, 1:]) * (1 - nxt_first)
+      rdisc = (self.gamma ** self.dt) * (
+          1 - f32(robs['is_terminal'][:, 1:])) * (1 - nxt_first)
+      rret = lambda_return(rrew, rdisc, rv, lam)
+      rvl = self.mval(rfeat[:, :-1], 2).loss(sg(rret))
+      mrep = jnp.concatenate([rvl, jnp.zeros_like(rvl[:, :1])], 1) * (
+          T / (T - 1))
+      metrics['mgr/repval_ret'] = rret.mean()
+      metrics['mgr/repval_ret_max'] = rret.max()
+    else:
+      mrep = None
     metrics.update({
         'mgr/R': R.mean(), 'mgr/ret': mret.mean(), 'mgr/expl': E.mean(),
         'mgr/ent': ment.mean(), 'mgr/tau': mtau.mean(), 'mgr/scale': mscale,
@@ -1102,6 +1175,8 @@ class JumpyAgent(embodied.jax.Agent):
     # Reshape all imagination losses to [B, T]-compatible means.
     losses = {k: v.reshape((N, -1)).mean(-1).reshape((B, T))
               for k, v in losses.items()}
+    if mrep is not None:
+      losses['mgr_repval'] = mrep
     return losses, metrics
 
   def report(self, carry, data):

@@ -1,0 +1,4 @@
+jumpy pinpad_four 0 h2212 jrepeat jflat jrate1 jent4 jrepval jtaulo1 jchain jprob jens jnll0
+jumpy pinpad_four 0 h2213 jrepeat jrate1 jent4 jtaulo1 jchain jprob jens jnll0 jexplv jmrepval jfix
+jumpy pinpad_four 0 h2214 jrepeat jrate1 jent4 jtaulo1 jchain jprob jens jnll0 jexplv jmrepval jfix jpenwkr
+jumpy pinpad_four 0 h2215 jrepeat jrate1 jent4 jtaulo1 jroll jexplv jmrepval jfix
