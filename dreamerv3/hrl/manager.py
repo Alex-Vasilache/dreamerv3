@@ -16,6 +16,7 @@ import embodied.jax.nets as nn
 import embodied.jax.outs as outs
 
 from . import explore as mgr_explore
+from . import goal_ae as goal_ae_mod
 from . import goal_mask
 from .tensors import (
     aggregate_mgr_cont,
@@ -126,7 +127,7 @@ class ManagerMixin:
 
   def _emit_manager(
       self, tensor, bdims, deterministic=False, prev_mgr_skill=None,
-      explore=False):
+      explore=False, imag_state_ids=None, imag_tilt=False, imag_active=None):
     """Sample a manager command from the policy head.
 
     Under ``goal_soft_reuse_adapt`` the result also carries ``skill_probs`` --
@@ -159,6 +160,33 @@ class ManagerMixin:
       picked, _ = mgr_explore.ucb_pick(
           nj.seed(), cands, f32(bonus), float(self.mgr_ucb_c))
       result = {**result, 'skill': picked}
+    if (imag_tilt and getattr(self, 'mgr_ucb_imag_c', 0.0) > 0.0
+        and 'skill' in result and not deterministic):
+      # UCB INSIDE imagination (ImagCounts). Unlike the environment tilt above,
+      # this one deliberately biases the manager's REINFORCE update: the point
+      # is to make it try -- and so get feedback on -- goals it has rarely
+      # tried in imagination from here. No importance correction: a fully
+      # corrected tilt would leave the expected update unchanged.
+      dist = out['skill']
+      n = int(self.mgr_ucb_imag_candidates)
+      cands = jnp.stack([dist.sample(nj.seed()) for _ in range(n)], 0)
+      ids = jnp.argmax(cands, -1)                                # (n, B, L)
+      sids = (None if imag_state_ids is None else
+              jnp.broadcast_to(imag_state_ids, ids.shape))
+      # ``imag_active``: whether any rollout decides on this step. The full-
+      # resolution counts are too costly to evaluate on the steps that keep
+      # their goal; the table ignores it (a lookup is free).
+      if isinstance(self.imag_counts, mgr_explore.ImagKDE):
+        bonus = f32(self.imag_counts.bonus(ids, sids, active=imag_active))
+      else:
+        bonus = f32(self.imag_counts.bonus(ids, sids))           # (n, B)
+      picked, idx = mgr_explore.ucb_pick(
+          nj.seed(), cands, bonus, float(self.mgr_ucb_imag_c))
+      logps = f32(jnp.stack([dist.logp(c) for c in cands], 0))
+      take = lambda x: jnp.take_along_axis(x, idx[None], 0)[0]
+      result = {**result, 'skill': picked}
+      self._imag_ucb_step_diag = jnp.stack([
+          take(bonus), bonus.mean(0), take(logps) - logps.mean(0)], -1)
     if explore and self.mgr_explore_eps and 'skill' in result:
       # eps-greedy index jump (hrl/explore.py). ONLY reachable from
       # ``_manager_skill_step``, i.e. the environment rollout: the manager is
@@ -227,7 +255,7 @@ class ManagerMixin:
       return jnp.full(jnp.shape(idx), self.goal_duration_fixed, i32)
     return (self.goal_duration_min + idx).astype(i32)
 
-  def _manager_skill_step(self, feat, mgr_skill, mgr_step, reset):
+  def _manager_skill_step(self, feat, mgr_skill, mgr_step, reset, deterministic=False):
     """Resample the skill at each manager decision (Director carry switch).
 
     Fixed K: every ``manager_sample_freq`` steps. Variable goal length: when the
@@ -252,6 +280,11 @@ class ManagerMixin:
       # ``mgr_step`` holds the steps remaining on the current goal; switch when it
       # runs out (and always on the first step after a reset, where it is 0).
       update = mgr_step <= 0
+      if self.goal_reach and cached_goal is not None:
+        # Reached-or-cap: also re-decide as soon as the held goal is reached.
+        # ``cached_goal`` is the decoded goal the worker has been following.
+        update = jnp.logical_or(update, self._goal_reached(
+            cached_goal, feat, skill=mgr_skill))
     else:
       update = jnp.equal(mgr_step % K, 0)
     # Optionally condition the manager on the PREVIOUS emitted skill (held in
@@ -260,7 +293,8 @@ class ManagerMixin:
     mgr_inp = (self._mgr_input(feat, mgr_skill) if self.mgr_cond_goalcode
                else self.feat2tensor(feat))
     emit = self._emit_manager(
-        mgr_inp, 1, prev_mgr_skill=mgr_skill, explore=True)
+        mgr_inp, 1, prev_mgr_skill=mgr_skill, explore=not deterministic,
+        deterministic=deterministic)
     mgr_skill = skill_switch(update, emit, mgr_skill)
     # Hold the decoded deter across non-switch steps (Z is already held in carry).
     goal = self._held_goal_deter(
@@ -345,6 +379,17 @@ class ManagerMixin:
     return lambda feat: sample(
         self.pol(self._feat_goal2tensor(feat, goal), bdims=1))
 
+  def _imag_ucb_state_ids(self, feat):
+    """Start-state context for ImagCounts: the SOM code of the decision state.
+
+    Encoded with the goal encoder's MODE (a fixed label, not a sample), stop
+    gradient. Only computed when the table has state axes."""
+    if not self.imag_counts.state_bins:
+      return None
+    enc = mode(self.goal_enc(sg(self.feat2deter(feat)), 1))
+    code = enc['skill'] if isinstance(enc, dict) else enc
+    return jnp.argmax(sg(code), -1).astype(i32)
+
   def _imagine_with_manager(self, starts, H, training):
     """Imagine with the manager skill resampled at the temporal-abstraction boundary.
 
@@ -356,6 +401,7 @@ class ManagerMixin:
     K = max(1, int(self.manager_sample_freq))
     B = jax.tree.leaves(starts)[0].shape[0]
     skill_shape = tuple(int(x) for x in self.skill_shape)
+    imag_ucb = getattr(self, 'mgr_ucb_imag_c', 0.0) > 0.0
     # Start with a dummy skill that will be replaced in first step
     mgr_skill = {'skill': jnp.zeros((B, *skill_shape), f32)}
     if self._mgr_needs_skill_probs:
@@ -372,13 +418,29 @@ class ManagerMixin:
     def body(carry, _):
       dyn_carry, mgr_skill, step_i, remaining = carry
       feat = dict(deter=dyn_carry['deter'], stoch=dyn_carry['stoch'])
+      reached = jnp.zeros((B,), bool)
       if self.variable_goal_length:
         update = remaining <= 0
+        if self.goal_reach:
+          # Same rule as the real env (``_manager_skill_step``): the goal held
+          # coming INTO this state counts as reached if this state matches it.
+          # Step 0 holds the zero dummy skill, which is not a goal.
+          held = sg(self._goal_from_skill(jax.tree.map(sg, mgr_skill), bdims=1))
+          reached = jnp.logical_and(self._goal_reached(
+              held, feat, skill=mgr_skill), step_i > 0)
+          update = jnp.logical_or(update, reached)
       else:
         update = jnp.equal(step_i % K, 0)
       # The carry's goal_code is the PRE-edit running Z for this step.
+      state_ids = self._imag_ucb_state_ids(feat) if imag_ucb else None
+      self._imag_ucb_step_diag = jnp.zeros((B, 3), f32)
       emit = self._emit_manager(
-          self._mgr_input(feat, mgr_skill), 1, prev_mgr_skill=mgr_skill)
+          self._mgr_input(feat, mgr_skill), 1, prev_mgr_skill=mgr_skill,
+          imag_state_ids=state_ids, imag_tilt=imag_ucb,
+          imag_active=jnp.any(update))
+      ucb_diag = self._imag_ucb_step_diag
+      if state_ids is None:
+        state_ids = jnp.zeros((B, skill_shape[0]), i32)
       mgr_skill = self._advance_mgr_skill(mgr_skill, emit, update)
       if self.variable_goal_length:
         p = self._duration_steps(mgr_skill)
@@ -390,16 +452,19 @@ class ManagerMixin:
         cd_steps = jnp.broadcast_to(K - (step_i % K), (B,))
       # Match skill to state: decode goal from mgr_skill *after* resampling.
       goal = sg(self._goal_from_skill(jax.tree.map(sg, mgr_skill), bdims=1))
-      act = sample(self.pol(self._feat_goal2tensor(
+      wdist = self.pol(self._feat_goal2tensor(
           feat, self._wkr_goal_in(goal, mgr_skill),
-          countdown=self._countdown_norm(cd_steps)), 1))
+          countdown=self._countdown_norm(cd_steps)), 1)
+      # Neuromodulated imagination (agent._nm_steer_imag; no-op when off).
+      act = self._nm_steer_imag(sample(wdist), wdist)
       dyn_carry, (feat_next, act_out) = self.dyn.imagine(
           dyn_carry, act, 1, training, single=True)
       # Fixed K: ``update`` is a scalar (shared step counter); broadcast to (B,) so
       # the scan stacks a batched switch flag. Variable: ``update`` is already (B,).
       switch = jnp.broadcast_to(f32(update), (B,))
       return ((dyn_carry, mgr_skill, step_i + 1, remaining),
-              (feat_next, act_out, mgr_skill, switch, i32(cd_steps)))
+              (feat_next, act_out, mgr_skill, switch, i32(cd_steps),
+               (i32(state_ids), ucb_diag, f32(reached))))
 
     if H < 1:
       raise ValueError(f'imagination length must be >= 1, got {H}')
@@ -408,20 +473,55 @@ class ManagerMixin:
     # Match ``rssm.imagine``: empty ``xs``, explicit ``length``, step in carry.
     init_remaining = jnp.zeros((B,), i32)
     ((last_dyn, last_mgr_skill, _, last_remaining),
-     (imgfeat, imgact, img_skills, img_switch, img_cd)) = nj.scan(
+     (imgfeat, imgact, img_skills, img_switch, img_cd,
+      (ucb_state_ids, ucb_diag, img_reached))) = nj.scan(
         body, (starts, mgr_skill, jnp.int32(0), init_remaining), (), H,
         unroll=unroll, axis=1)
+
+    self._imag_ucb_metrics = {}
+    if imag_ucb:
+      # Count the picks the rollout actually executed (decision steps of the
+      # scan; the extra decision at s_H below only feeds the bootstrap).
+      dec = img_switch                                           # (B, H)
+      picks = jnp.argmax(img_skills['skill'], -1)                # (B, H, L)
+      sids = ucb_state_ids if self.imag_counts.state_bins else None
+      if training:
+        self.imag_counts.update(sg(picks), sg(sids) if sids is not None
+                                else None, weights=dec)
+        if getattr(self.imag_counts, 'pos_rate', 0.0) > 0:
+          self.imag_counts.update_positions(goal_ae_mod.class_positions(self.goal_dec))
+      w = dec / jnp.maximum(dec.sum(), 1.0)
+      pick_b, cand_b, shift = [(ucb_diag[..., i] * w).sum() for i in range(3)]
+      self._imag_ucb_metrics = {
+          'pick_bonus': pick_b, 'cand_bonus': cand_b,
+          'novelty_gain': pick_b / jnp.maximum(cand_b, 1e-8),
+          'logp_shift': shift,
+          **self.imag_counts.metrics()}
 
     # imgfeat is [s1...sH]. imgact is [a0...aH-1]. img_skills is [skill0...skillH-1].
     # We need to sample one more skill at last_dyn (sH) to align with imgfeat prefix starts (s0).
     feat_last = dict(deter=last_dyn['deter'], stoch=last_dyn['stoch'])
+    reached_last = jnp.zeros((B,), bool)
     if self.variable_goal_length:
       update_last = last_remaining <= 0
+      if self.goal_reach:
+        held_last = sg(self._goal_from_skill(
+            jax.tree.map(sg, last_mgr_skill), bdims=1))
+        reached_last = self._goal_reached(
+            held_last, feat_last, skill=last_mgr_skill)
+        update_last = jnp.logical_or(update_last, reached_last)
     else:
       update_last = jnp.equal(H % K, 0)
+    # (B, H+1) flags aligned with ``switch_mask``: 1 where the switch at that
+    # state was triggered by reaching the goal (it may coincide with the cap).
+    self._imag_reached = jnp.concatenate(
+        [img_reached, f32(reached_last)[:, None]], 1)
     emit_last = self._emit_manager(
         self._mgr_input(feat_last, last_mgr_skill), 1,
-        prev_mgr_skill=last_mgr_skill)
+        prev_mgr_skill=last_mgr_skill,
+        imag_state_ids=(self._imag_ucb_state_ids(feat_last)
+                        if imag_ucb and self.imag_counts.state_bins else None),
+        imag_tilt=imag_ucb)
     last_mgr_skill = self._advance_mgr_skill(last_mgr_skill, emit_last, update_last)
 
     img_skills = concat([img_skills, jax.tree.map(lambda x: x[:, None], last_mgr_skill)], 1)
@@ -478,6 +578,13 @@ class ManagerMixin:
       feat = jax.tree.map(lambda x: x[:, t], repfeat)
       if self.variable_goal_length:
         update = remaining <= 0
+        if self.goal_reach:
+          # Reached-or-cap on replay states: same rule as the env and
+          # imagination. t = 0 always switches (remaining starts at 0).
+          held = sg(self._goal_from_skill(jax.tree.map(sg, mgr_skill), bdims=1))
+          update = jnp.logical_or(
+              update, jnp.logical_and(self._goal_reached(
+                  held, feat, skill=mgr_skill), t > 0))
       else:
         update = jnp.equal(t % K, 0)
       emit = self._emit_manager(
@@ -492,7 +599,12 @@ class ManagerMixin:
         cd_steps = jnp.broadcast_to(K - (t % K), remaining.shape)
       # ``countdown`` is output-only (steps left incl. current); it must never
       # enter the carry skill dict, which other code tree-maps over.
-      return (mgr_skill, remaining), {**mgr_skill, 'countdown': i32(cd_steps)}
+      out = {**mgr_skill, 'countdown': i32(cd_steps)}
+      if self.goal_smdp:
+        # Output-only, like ``countdown``: with reach-based switches the mask
+        # cannot be rebuilt from durations (``_switch_mask_from_skills``).
+        out['switch'] = jnp.broadcast_to(f32(update), remaining.shape)
+      return (mgr_skill, remaining), out
 
     if T <= 1:
       _, skill = body((mgr_skill, init_remaining), 0)
@@ -519,6 +631,9 @@ class ManagerMixin:
     """Decision mask ``(B, T)`` consistent with a ``_manager_skills_on_sequence`` trace."""
     T = skills['skill'].shape[1]
     B = skills['skill'].shape[0]
+    if 'switch' in skills:
+      # Reached-or-cap: the scan recorded its own decisions.
+      return f32(skills['switch'])
     if self.variable_goal_length:
       p = self._duration_steps(skills)  # (B, T); honors goal_duration_fixed
 

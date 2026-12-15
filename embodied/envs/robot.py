@@ -678,7 +678,7 @@ class SmartphoneRobot(embodied.Env):
       travel_hi=0.0, affect_vigour=0.0, affect_catch=0.0, affect_explore=0.0,
       pain_zone=0.035, emotion_event=0.0, event_signal='arousal',
       cost_obs=False, pain_mode='bumper', pain_iota0=1.0, pain_iota1=3.0,
-      emotion_model='v2', arousal_mode='pearce_hall_now', arousal_efference=False,
+      emotion_model='feelings', arousal_mode='pearce_hall_now', arousal_efference=False,
       arousal_eta=0.07, arousal_z_s=60.0, empower_steps=16, empower_extra='',
       empower_s=3.0, dominance_mode='empowerment', evidence_k=0, evidence_s=2.0,
       feel_every=4,
@@ -686,7 +686,9 @@ class SmartphoneRobot(embodied.Env):
       catch_mode='slope', catch_dmax=0.0, catch_offsets='0.25,0.5,1',
       catch_z=0.0, catch_window=650, catch_zlog=False, catch_tmin=0.0,
       catch_rising=False,
-      catch_every=1):
+      catch_every=1, camera=False, cam_eye=48, cam_fovea=4, cam_reach=96,
+      cam_mode='ecc', cam_render=192, cam_every=2, cam_gaze=True,
+      cam_gaze_scale=0.5, cam_gaze_tau_s=0.08):
     assert task in ('drive', 'balance', 'track', 'command', 'none'), task
     self.task = task
     self.host = host
@@ -758,6 +760,26 @@ class SmartphoneRobot(embodied.Env):
     self.hz = float(hz)
     self.length = int(length) or int(round(self.hz * float(episode_s)))
     self.discrete = bool(discrete)
+    # The phone camera (docs/robot/CAMERA.md): the arena's foveated retina
+    # ('eye', cam_eye^2 x 3 uint8) and where it looks ('gaze_pos', 2 floats;
+    # obs and action keys must differ), with a 'gaze' action when cam_gaze.
+    # The phone forms the retina image from its front camera
+    # (deploy/numpy_vision.py) and ships it as each obs frame's blob; it owns the gaze state too, so the trainer only records. Off by
+    # default: the spaces, the wire and the manifest are then unchanged.
+    self.camera = bool(camera)
+    self.cam_gaze = self.camera and bool(cam_gaze)
+    self.cam = dict(eye=int(cam_eye), fovea=int(cam_fovea),
+                    reach=int(cam_reach), mode=str(cam_mode),
+                    render=int(cam_render), cam_every=int(cam_every),
+                    gaze=self.cam_gaze, gaze_scale=float(cam_gaze_scale),
+                    gaze_tau_s=float(cam_gaze_tau_s), hz=float(hz))
+    self._eye_shape = (int(cam_eye), int(cam_eye), 3)
+    self._eye = np.zeros(self._eye_shape, np.uint8)
+    self._gaze = np.zeros(2, np.float32)        # the gaze the phone's image used
+    self._gaze_act = np.zeros(2, np.float32)    # our gaze action, last sent
+    self._phone_gaze_act = None                 # the phone's own (onboard)
+    self._eye_missing = 0                       # obs frames without an image
+    self._eye_age_ms = 0.0
     self.timeout = float(timeout)
     self.pipeline = bool(pipeline)
     self.speed_scale = float(speed_scale)
@@ -1044,7 +1066,10 @@ class SmartphoneRobot(embodied.Env):
     # rollout's length in steps (16: as good as 32 on the recorded sessions
     # at half the cost) and the pause between rollouts on the phone
     # (empower_s; one 16-step rollout adds ~16 x 16 ms of gaps).
-    assert emotion_model in ('v1', 'v2'), emotion_model
+    # 'feelings' (12-14): the sim arena's readout (deploy/emotion.py
+    # EmotionFeelings), P/A/D from DA, NA, 5-HT, ACh; the arousal_* and
+    # empower_* settings then do nothing.
+    assert emotion_model in ('v1', 'v2', 'feelings'), emotion_model
     # 'pearce_hall_now' includes this step's |TD error| (11-15).
     assert arousal_mode in ('kl', 'total', 'error', 'unexpected',
                             'pearce_hall', 'pearce_hall_now'), arousal_mode
@@ -1211,6 +1236,13 @@ class SmartphoneRobot(embodied.Env):
             'log/zeta')} if self.task == 'command' else {}),
         **({'executed/drive': elements.Space(np.float32, (2,), -1.0, 1.0)}
            if self._records_executed() else {}),
+        **({'eye': elements.Space(np.uint8, self._eye_shape),
+            'gaze_pos': elements.Space(np.float32, (2,)),
+            'log/eye_missing': elements.Space(np.float32),
+            'log/eye_age_ms': elements.Space(np.float32)}
+           if self.camera else {}),
+        **({'executed/gaze': elements.Space(np.float32, (2,), -1.0, 1.0)}
+           if self.cam_gaze and self._records_executed() else {}),
     }
 
   def _extra_logs(self):
@@ -1266,6 +1298,10 @@ class SmartphoneRobot(embodied.Env):
       space['drive'] = elements.Space(np.float32, (1,), -1.0, 1.0)
     else:
       space['drive'] = elements.Space(np.float32, (2,), -1.0, 1.0)
+    if self.cam_gaze:
+      # Where the eye looks: the target of the gaze (x right, y up), as the
+      # arena's gaze action (scaled and low-passed on the phone).
+      space['gaze'] = elements.Space(np.float32, (2,), -1.0, 1.0)
     return space
 
   def step(self, action):
@@ -1295,6 +1331,7 @@ class SmartphoneRobot(embodied.Env):
         sensors, latency = self._return_home(sensors, latency)
         sensors, latency = self._recover(sensors, latency)
         self._step = 0
+        self._gaze_act = np.zeros(2, np.float32)
         self._done = False
         self._reward = 0.0
         self._ref = float(self.theta_zero)
@@ -1470,6 +1507,9 @@ class SmartphoneRobot(embodied.Env):
     else:
       self._chosen_act = self._decode(action)
       left, right = self._limits(*self._chosen_act)
+    if self.cam_gaze and 'gaze' in action:
+      self._gaze_act = np.clip(
+          np.asarray(action['gaze'], np.float32), -1, 1).reshape(2)
     self._sent_act = (left, right)
     self._cost_pair = ((left, right), self._chosen_act)
     self._send(left, right, reset=False)
@@ -1880,6 +1920,12 @@ class SmartphoneRobot(embodied.Env):
         # the executed action is the one we sent.
         **({'executed/drive': self._executed()}
            if self._records_executed() else {}),
+        **({'eye': self._eye.copy(), 'gaze_pos': self._gaze.copy(),
+            'log/eye_missing': np.float32(self._eye_missing),
+            'log/eye_age_ms': np.float32(self._eye_age_ms)}
+           if self.camera else {}),
+        **({'executed/gaze': self._executed_gaze()}
+           if self.cam_gaze and self._records_executed() else {}),
         **{
             'log/theta_deg': np.float32(np.degrees(theta)),
             'log/distance_l': np.float32(sensors.get('wheel_distance_l', 0.0)),
@@ -1976,6 +2022,7 @@ class SmartphoneRobot(embodied.Env):
         run=self._run_name(), settings=self._settings(),
         restart=bool(self._restart_file), hold=hold,
         pause=self._pause_message(),
+        **({'camera': dict(self.cam)} if self.camera else {}),
         **({'wstreams': wstreams} if wstreams else {}),
         **({'pace': self.pace} if self.pace else {})))
     self._link = link
@@ -2239,6 +2286,32 @@ class SmartphoneRobot(embodied.Env):
     size = self.act_space['drive'].shape[0]
     return np.resize(np.asarray(act, np.float32), size)
 
+  def _executed_gaze(self):
+    # Onboard, the gaze action the phone's policy took with this obs; else
+    # (and while a weightless phone bootstraps on ours) the one we sent.
+    if self._onboard and self._phone_gaze_act is not None:
+      return self._phone_gaze_act.copy()
+    return self._gaze_act.copy()
+
+  def _take_eye(self, header, blob):
+    """The retina image riding as the obs frame's blob (header 'eye' =
+    its shape) and the gaze it was taken at (header 'gaze'). A frame without
+    one (no camera yet, an older app) keeps the last image, counted in
+    log/eye_missing; deploy/bridge_link.eye_frame is the phone's packer."""
+    shape = header.get('eye')
+    if shape and tuple(shape) == self._eye_shape and (
+        len(blob) == int(np.prod(self._eye_shape))):
+      self._eye = np.frombuffer(blob, np.uint8).reshape(self._eye_shape)
+    else:
+      self._eye_missing += 1
+      if shape and tuple(shape) != self._eye_shape:
+        raise ValueError(f'phone eye {shape} != env.robot.cam_eye '
+                         f'{self._eye_shape}; settings out of step')
+    gaze = header.get('gaze')
+    if gaze is not None:
+      self._gaze = np.asarray(gaze, np.float32).reshape(2)
+    self._eye_age_ms = float(header.get('eye_age_ms', 0.0) or 0.0)
+
   def _policy_age(self):
     if not self._onboard:
       return 0.0
@@ -2280,12 +2353,14 @@ class SmartphoneRobot(embodied.Env):
     # observation from a late answer to the previous one.
     self._link.send(dict(
         type='act', left=float(left), right=float(right), reset=bool(reset),
-        reward=float(self._reward), seq=self._seq))
+        reward=float(self._reward), seq=self._seq,
+        **({'gaze': [float(g) for g in self._gaze_act]}
+           if self.cam_gaze else {})))
 
   def _recv(self):
     if self._link is None:
       raise ConnectionError('No robot connected')
-    header, _ = self._link.get(self.timeout)
+    header, blob = self._link.get(self.timeout)
     self._dropped = 0
     if self.pipeline and not self._onboard:
       # The phone reports every tick whether or not we asked, so anything still
@@ -2296,7 +2371,7 @@ class SmartphoneRobot(embodied.Env):
         newer = self._link.get_nowait()
         if newer is None:
           break
-        header = newer[0]
+        header, blob = newer
         self._dropped += 1
     # Onboard, nothing is stale: each frame is a step the phone already drove,
     # with the action it drove, so every one is a transition worth keeping. A
@@ -2306,6 +2381,8 @@ class SmartphoneRobot(embodied.Env):
       raise ValueError(f'Expected an obs message, got {header!r}')
     self._last = header['sensors']
     self._seq = header.get('seq')
+    if self.camera:
+      self._take_eye(header, blob)
     # False from the moment the phone's base stops answering until it has
     # answered cleanly for a while (dreamerBridge main.BASE_HOLD_S); its
     # sensors are frozen and its wheels held at zero meanwhile. A phone that
@@ -2330,6 +2407,10 @@ class SmartphoneRobot(embodied.Env):
             'Onboard mode negotiated but the phone sent no action; refusing '
             'to record a transition whose action we would have to invent')
       self._onboard_act = np.asarray(act, np.float32)
+      if self.cam_gaze:
+        ga = header.get('gaze_act')
+        self._phone_gaze_act = (None if ga is None
+                                else np.asarray(ga, np.float32).reshape(2))
       wtiming = header.get('wtiming')
       if wtiming:
         self._wtiming = wtiming

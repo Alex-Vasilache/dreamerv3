@@ -156,11 +156,39 @@ def _walls(half):
       for i, (x, y, sx, sy) in enumerate(boxes))
 
 
+def _life_world():
+  """The charger (a red puck, a mocap body robot_life.py moves) and floor
+  tiles that give the camera optic flow."""
+  ghost = 'contype="0" conaffinity="0"'
+  tiles = ''.join(
+      f'<geom type="box" size="0.25 0.25 0.0005" pos="{x} {y} 0.0005" '
+      f'rgba="{".72 .74 .70" if (i + j) % 2 else ".86 .87 .85"} 1" {ghost}/>'
+      for i, x in enumerate(np.arange(-1.75, 2.0, 0.5))
+      for j, y in enumerate(np.arange(-1.75, 2.0, 0.5)))
+  return f"""
+    <light name="sun" directional="true" pos="0 0 3" dir="0.2 0.3 -1"
+           diffuse=".55 .55 .55" ambient=".25 .25 .25" castshadow="false"/>
+    {tiles}
+    <body name="charger" mocap="true" pos="0 0.6 0.004">
+      <geom type="cylinder" size="0.05 0.004" rgba=".85 .1 .1 1" {ghost}/>
+    </body>"""
+
+
+def _eye():
+  """The phone's camera near the top of the body, looking forward (+y) and
+  15 deg down."""
+  a = math.radians(15)
+  return (f'<camera name="eye" pos="0 0.02 0.12" '
+          f'xyaxes="1 0 0 0 {math.sin(a):.4f} {math.cos(a):.4f}" fovy="70"/>')
+
+
 def model_xml(bumper_back, bumper_front, com_z=0.028, timestep=0.002,
               armature=5e-4, friction=1.0, rolling=0.0, contact_tc=0.02,
               bumper_friction=0.5, fixed=False, visual=None, meshdir=None,
-              backlash=0.0, walls=0.0):
-  """MJCF of the robot. bumper_back > 0 and bumper_front > 0 are the pitch
+              backlash=0.0, walls=0.0, life=False):
+  """MJCF of the robot. `life` adds what robot_life.py's world needs: a
+  tiled floor, a charger puck (a mocap body), and the
+  phone's camera `eye` looking forward and a little down. bumper_back > 0 and bumper_front > 0 are the pitch
   magnitudes (rad, from geometric upright) at which the body rests on the rear
   and front bumper. `visual` (an RGB phone colour) adds what a video needs --
   a checkered floor, a camera following from the side, push arrows -- and
@@ -248,7 +276,7 @@ def model_xml(bumper_back, bumper_front, com_z=0.028, timestep=0.002,
     <!-- MuJoCo takes the larger of two geoms' frictions: the floor's is low
          so that the wheels' and bumpers' own are the ones that apply. -->
     <geom name="floor" type="plane" size="50 50 0.1" rgba=".8 .8 .8 1"
-          friction="0.01 0 0" {floor}/>{_walls(walls)}
+          friction="0.01 0 0" {floor}/>{_walls(walls)}{_life_world() if life else ''}
     <body name="robot" pos="0 0 {0.3 if fixed else WHEEL_R}">
       {'' if fixed else '<freejoint name="robot"/>'}
       <inertial pos="0 0 {com_z}" mass="0.514"
@@ -261,6 +289,7 @@ def model_xml(bumper_back, bumper_front, com_z=0.028, timestep=0.002,
       <geom name="bumper_front" type="capsule" size="{CAPSULE_R}"
             fromto="-0.03 {FRONT_ARM} {zf} 0.03 {FRONT_ARM} {zf}"
             density="0" friction="{bumper_friction} 0.005 0.0001" {show('.9 .3 .2 1')}/>{body_extra}
+      {_eye() if life else ''}
       {wheel('left', -HALF_TRACK)}
       {wheel('right', HALF_TRACK)}{rotor('left', -HALF_TRACK)}{rotor('right', HALF_TRACK)}
     </body>
@@ -301,7 +330,7 @@ class Physics:
                bumper_friction=0.5, drag=0.0, rolling_static=None,
                noslip=0, fixed=False, torque_max=0.0, com_z=None,
                inertia=1.0, backlash=0.0, gear_k=2.0, scrape=0.0,
-               scrape_from=0.07, walls=0.0):
+               scrape_from=0.07, walls=0.0, life=False):
     self.omega_max = float(wheel_omega)
     # Carpet pile brushing the front bumper (round 6, 2026-10-30: driving
     # forward on carpet the real robot went 537 mm/s at +4.6 deg where the
@@ -320,7 +349,7 @@ class Physics:
         bumper_back, bumper_front, timestep=timestep, armature=armature,
         friction=friction, rolling=rolling, contact_tc=contact_tc,
         bumper_friction=bumper_friction, fixed=fixed, backlash=backlash,
-        walls=walls))
+        walls=walls, life=life))
     self.data = mujoco.MjData(self.model)
     joints = [self.model.joint(n).id for n in PHONE_WHEELS]
     self.dofs = [int(self.model.jnt_dofadr[j]) for j in joints]
@@ -601,7 +630,7 @@ class RobotMujoco(robot_sim.RobotSim):
         friction=float(sim_friction), inertia=float(sim_inertia),
         backlash=float(sim_backlash), gear_k=float(sim_gear_k),
         scrape=float(sim_scrape), scrape_from=float(sim_scrape_from),
-        walls=self.walls, **floor)
+        walls=self.walls, life=getattr(self, '_life_xml', False), **floor)
     # sim_rand: draw body and gearbox parameters from ranges, anew every
     # sim_rand_every seconds of sim time (0: once per run), so a policy does
     # not learn one guess at them by heart: 'inertia:1:4,backlash:0:0.06'.

@@ -120,6 +120,21 @@ defaults:
     # linearly with episode length -- a 10k-step run is not comparable to the
     # paper's Figure 5 at all.
     pinpad: {length: 2000}
+    # Several robots in one arena (AFFECT_PLAN.md Stage 2 phases A-C); see
+    # embodied/envs/arena.py. Task names: arena_fight, arena_coop, ...
+    arena: {robots: 2, hz: 65.0, life_s: 300.0, half: 1.0, charger: exclusive, display: False, energy0: 1.0, drain_s: 120.0, charge_s: 10.0, charge_max_s: 20.0, charger_r: 0.08, still: 0.10, place_min: 0.5, pad_gap: 0.35, solo: 0.0, k: 10.0, death: 0.0, alive: 0.0, balance: 0.0, balance_gate: 2.0, render: 96, fovea: 32, periph: 32, cam_every: 2, pain: True, vision: split, eye: 48, eye_fovea: 8, eye_reach: 48, eye_mode: linear, meshes: '', posture: 0.0, posture_ok_deg: 3.0, faces: False, face_grid: '', gaze_scale: 1.0, gaze_tau_s: 0.0, gaze_mode: smooth, eyes_follow_gaze: True, cam_fov: 70.0, voice: '', ears: mono, voice_cost: 0.5, posture_reward: 0.0, impact_reward: 0.0, posture_ok_frac: 0.7, body: v2, charge_upright_frac: 0.0, spawn: bumper, use_seed: True}
+    # Stochasticity x volatility prediction task (Piray & Daw 2024); AFFECT_PLAN.md Study 1A.
+    stovol: {length: 50, fixed: '', log: False, use_seed: True, use_logdir: True}
+    # A life in Tojo's SPR arena (energy, moving charger, partner); AFFECT_PLAN.md
+    # Stage 2. See embodied/envs/spr_life.py. repeat: policy steps per agent step
+    # (the sim runs Tojo's PID at 200 Hz and the policy at 50 Hz).
+    spr: {life_s: 300.0, drain_s: 60.0, drain_move: 1.0, charge_s: 3.0,
+          charge_max_s: 6.0, energy0: 0.6, mate_r: 1.0, refractory_s: 20.0,
+          death_r: -1.0, bump_r: -0.1, drive_k: 4.0, move_per_min: 0.0,
+          season_per_min: 0.0, season_lo: 0.5, season_hi: 2.0, empty_p: 0.0,
+          empty_s: 1.0,
+          zone: 0.0, act: nav, domain_rand: True, sim_dir: '', repeat: 4,
+          use_seed: True}
     # Physical OIST smartphone robot reached over TCP; the phone connects
     # in and drives the control clock. See embodied/envs/robot.py.
     # speed_scale converts encoder speeds into reward units. The phone now
@@ -143,7 +158,8 @@ defaults:
     # pipeline True lets the phone free-run on its own clock instead of
     # blocking on us for every action; see embodied/envs/robot.py. False falls
     # back to the lock-step protocol without reinstalling the phone app.
-    robot: {pipeline: True, host: '0.0.0.0', port: 3000, hz: 65.0, horizon_s: 2.0, episode_s: 20.0, length: 0, discrete: True, timeout: 20.0, speed_scale: 1e-4, fall_angle: 0.0, spin_penalty: 0.1, rate_penalty: 0.05, theta_zero: 0.0, theta_lo: -0.122, theta_hi: 0.182, drift_clip: 1.0, symmetric: False, obs_theta_scale: 0.18, obs_rate_scale: 3.0, obs_wheel_scale: 3.3e-4, obs_clip: 3.0, theta_sigma: 0.05, drift_penalty: 0.1, wheel_penalty: 0.0, yaw_penalty: 0.0, still_speed: 0.0, still_ramp_s: 0.0, action_rate_penalty: 0.0, action_rate_quad: 0.0, command_scale: 1.0, ref_range: 0.09, ref_hold: 100, status_every: 0, recover_gain: 0.0, recover_k: 4.0, recover_tol: 0.05, recover_max: 250, recover_min: 0.6, command_speed: 1500.0, command_turn: 1000.0, command_sigma: 0.5, command_sigma_fine: 0.0, command_fine_weight: 0.5, command_reward: product, command_track_weight: 2.0, command_balance_weight: 1.0, forward_sign: -1.0, command_step: 0.0, command_zeta_steps: 40000, command_bias: 0.0, command_ramp: 0.0, command_grow_s: 0.0, friction_comp: False, bumper_lo: -0.120, bumper_hi: 0.161, bumper_margin: 0.0175, bumper_penalty: 1.0, tilt_penalty: 0.0, track_progress: 0.0, balance_bumper: 0.0, turn_source: wheels, yaw_rate_max: 1.5, yaw_axis: y, yaw_sign: -1.0, command_mode: auto, command_hold_min: 2.0, command_hold_max: 5.0, command_p_zero: 0.3, command_p_axis: 0.4, repeat: 1, use_logdir: True, onboard: False, weights_every: 0.0, weights_dtype: float32, weights_kbps: 0.0, weight_streams: 4, start_paused: False, sim: False, sim_model: mujoco, sim_surface: carpet, sim_schedule: '', sim_carry_s: 0.0, sim_wheel_omega: 11.61, sim_stall_torque: 0.0884, sim_stick: 0.385, sim_slide: 0.098, sim_armature: 4.16e-4, sim_speed_unit: 548.0, sim_w0: 12.0, sim_noise: 1.0, sim_eq_range: 0.0175, sim_eq_every: 0.0, sim_inertia: 1.0, sim_backlash: 0.0, sim_gear_k: 2.0, sim_friction: 1.0, sim_rand: "", sim_rand_every: 0.0, sim_tilt_lag: 0.0, sim_scrape: 0.0, sim_scrape_from: 0.07, sim_enc_q: 0.0, sim_slope: 0.0, sim_slope_ramp: 0.0, runaway_s: 0.0, runaway_drive: 0.7, brake_s: 1.0, pos_tau: 0.0, pos_penalty: 0.0, pos_range: 12000.0, obs_pos_scale: 1.67e-4, pos_jump: 1000.0, pos_fence: 0.0, drive_cap0: 0.0, drive_cap_s: 300.0, home_radius: 0.0, home_inner: 1200.0, home_speed: 0.5, home_min: 0.25, home_ramp: 3000.0, home_max_s: 30.0, home_stall_s: 1.0, home_track: 1634.0, home_off_steps: 0, weights_emotion: False, fatigue_s: 0.0, fatigue_tol: 0.15, fatigue_dead: 0.05, travel_lo: 0.0, travel_hi: 0.0, affect_vigour: 0.0, affect_catch: 0.0, affect_explore: 0.0, pain_zone: 0.035, emotion_event: 0.0, event_signal: arousal, cost_obs: False, pain_mode: bumper, pain_iota0: 1.0, pain_iota1: 3.0, emotion_model: v2, arousal_mode: pearce_hall_now, arousal_efference: False, arousal_eta: 0.07, arousal_z_s: 60.0, empower_steps: 16, empower_extra: '', empower_s: 3.0, dominance_mode: empowerment, evidence_k: 0, evidence_s: 2.0, feel_every: 4, catch_reflex: False, catch_tmax: 0.5, catch_eps: 0.1, catch_steps: 4, catch_mode: slope, catch_dmax: 0.0, catch_offsets: '0.25,0.5,1', catch_z: 0.0, catch_window: 650, catch_zlog: False, catch_tmin: 0.0, catch_rising: False, catch_every: 1, sim_phone: False, sim_phone_dtype: int8, sim_phone_delay: 3.0, sim_phone_feel_every: 4, sim_phone_log_every: 0, sim_phone_heavy_every: 0, sim_phone_threads: 0, sim_push: '', sim_walls: 0.0, sim_control_cut: ''}
+    robot: {pipeline: True, host: '0.0.0.0', port: 3000, hz: 65.0, horizon_s: 2.0, episode_s: 20.0, length: 0, discrete: True, timeout: 20.0, speed_scale: 1e-4, fall_angle: 0.0, spin_penalty: 0.1, rate_penalty: 0.05, theta_zero: 0.0, theta_lo: -0.122, theta_hi: 0.182, drift_clip: 1.0, symmetric: False, obs_theta_scale: 0.18, obs_rate_scale: 3.0, obs_wheel_scale: 3.3e-4, obs_clip: 3.0, theta_sigma: 0.05, drift_penalty: 0.1, wheel_penalty: 0.0, yaw_penalty: 0.0, still_speed: 0.0, still_ramp_s: 0.0, action_rate_penalty: 0.0, action_rate_quad: 0.0, command_scale: 1.0, ref_range: 0.09, ref_hold: 100, status_every: 0, recover_gain: 0.0, recover_k: 4.0, recover_tol: 0.05, recover_max: 250, recover_min: 0.6, command_speed: 1500.0, command_turn: 1000.0, command_sigma: 0.5, command_sigma_fine: 0.0, command_fine_weight: 0.5, command_reward: product, command_track_weight: 2.0, command_balance_weight: 1.0, forward_sign: -1.0, command_step: 0.0, command_zeta_steps: 40000, command_bias: 0.0, command_ramp: 0.0, command_grow_s: 0.0, friction_comp: False, bumper_lo: -0.120, bumper_hi: 0.161, bumper_margin: 0.0175, bumper_penalty: 1.0, tilt_penalty: 0.0, track_progress: 0.0, balance_bumper: 0.0, turn_source: wheels, yaw_rate_max: 1.5, yaw_axis: y, yaw_sign: -1.0, command_mode: auto, command_hold_min: 2.0, command_hold_max: 5.0, command_p_zero: 0.3, command_p_axis: 0.4, repeat: 1, use_logdir: True, onboard: False, weights_every: 0.0, weights_dtype: float32, weights_kbps: 0.0, weight_streams: 4, start_paused: False, sim: False, sim_model: mujoco, sim_surface: carpet, sim_schedule: '', sim_carry_s: 0.0, sim_wheel_omega: 11.61, sim_stall_torque: 0.0884, sim_stick: 0.385, sim_slide: 0.098, sim_armature: 4.16e-4, sim_speed_unit: 548.0, sim_w0: 12.0, sim_noise: 1.0, sim_eq_range: 0.0175, sim_eq_every: 0.0, sim_inertia: 1.0, sim_backlash: 0.0, sim_gear_k: 2.0, sim_friction: 1.0, sim_rand: "", sim_rand_every: 0.0, sim_tilt_lag: 0.0, sim_scrape: 0.0, sim_scrape_from: 0.07, sim_enc_q: 0.0, sim_slope: 0.0, sim_slope_ramp: 0.0, runaway_s: 0.0, runaway_drive: 0.7, brake_s: 1.0, pos_tau: 0.0, pos_penalty: 0.0, pos_range: 12000.0, obs_pos_scale: 1.67e-4, pos_jump: 1000.0, pos_fence: 0.0, drive_cap0: 0.0, drive_cap_s: 300.0, home_radius: 0.0, home_inner: 1200.0, home_speed: 0.5, home_min: 0.25, home_ramp: 3000.0, home_max_s: 30.0, home_stall_s: 1.0, home_track: 1634.0, home_off_steps: 0, weights_emotion: False, fatigue_s: 0.0, fatigue_tol: 0.15, fatigue_dead: 0.05, travel_lo: 0.0, travel_hi: 0.0, affect_vigour: 0.0, affect_catch: 0.0, affect_explore: 0.0, pain_zone: 0.035, emotion_event: 0.0, event_signal: arousal, cost_obs: False, pain_mode: bumper, pain_iota0: 1.0, pain_iota1: 3.0, emotion_model: feelings, arousal_mode: pearce_hall_now, arousal_efference: False, arousal_eta: 0.07, arousal_z_s: 60.0, empower_steps: 16, empower_extra: '', empower_s: 3.0, dominance_mode: empowerment, evidence_k: 0, evidence_s: 2.0, feel_every: 4, catch_reflex: False, catch_tmax: 0.5, catch_eps: 0.1, catch_steps: 4, catch_mode: slope, catch_dmax: 0.0, catch_offsets: '0.25,0.5,1', catch_z: 0.0, catch_window: 650, catch_zlog: False, catch_tmin: 0.0, catch_rising: False, catch_every: 1, camera: False, cam_eye: 48, cam_fovea: 4, cam_reach: 96, cam_mode: ecc, cam_render: 192, cam_every: 2, cam_gaze: True, cam_gaze_scale: 0.5, cam_gaze_tau_s: 0.08, sim_phone: False, sim_phone_dtype: int8, sim_phone_delay: 3.0, sim_phone_feel_every: 4, sim_phone_log_every: 0, sim_phone_heavy_every: 0, sim_phone_threads: 0, sim_push: '', sim_walls: 0.0, sim_control_cut: '',
+            life: False, life_s: 300.0, life_drain_s: 60.0, life_drain_move: 1.0, life_charge_s: 3.0, life_charge_max_s: 6.0, life_energy0: 0.6, life_charger_r: 0.10, life_still: 0.15, life_death: 0.0, life_k: 10.0, life_balance: 0.0, life_balance_gate: 2.0, life_posture: 0.0, life_posture_ok_deg: 3.0, life_move_per_min: 0.0, life_margin: 0.25, life_place_min: 0.5, life_render: 96, life_fovea: 32, life_periph: 32, life_cam_every: 2, life_vision: split, life_eye: 48, life_eye_fovea: 8, life_eye_reach: 48}
 
   replay:
     size: 5e6
@@ -169,6 +185,9 @@ defaults:
   run:
     steps: 1e10
     duration: 0
+    # False steps envs in the main process (needed by envs that share a
+    # world across slots, embodied/envs/arena.py).
+    driver_parallel: True
     train_ratio: 32.0
     log_every: 120
     report_every: 1000
@@ -315,6 +334,13 @@ defaults:
       commit_scale: 1.0         # ||z_e - sg[z_q]||^2  (equal weights == the
                                 # single alpha term in motivation.tex)
       som_scale: 0.9            # neighborhood term (official SOM-VAE beta)
+      # Evenness of the class steps (hrl/goal_ae.py evenness_loss; ported from
+      # code/dreamerv3 main): squared CV of the decoded one-class-step distances
+      # within each block / of the per-block mean step across blocks, on even_n
+      # batch codes. 0 = off (block goal_even sets 1.0 / 1.0).
+      even_within: 0.0
+      even_across: 0.0
+      even_n: 16
       # L_Lipschitz weight. LipVQ-VAE's gamma=1e-6 goes with its `prod` form and
       # a single constrained layer; with the 8 layers here `prod` reaches ~6e10
       # and the penalty becomes 99.96% of the goal-AE loss. `logprod` is
@@ -375,6 +401,18 @@ defaults:
     # Master HRL switch. When False, the agent collapses to the v4-online flat AC:
     # single ``pol``/``val`` over WM features, no manager/goal-VAE, no skill aggregation.
     use_hrl: True
+    # Evaluation acts with the policy mean / mode instead of a sample (eval mode only).
+    eval_greedy: False
+    # Curiosity gated by satiety (dreamerv3/curious.py): weight 0 = off.
+    curious: {weight: 0.0, members: 5, layers: 2, units: 256, gate_key: '', gate_index: -1, gate_power: 2.0}
+    # Act-time neuromodulators, AFFECT_PLAN.md Stage 1 (embodied/core/neuromod.py).
+    # dt = seconds per agent step; rule fixed | na | ach | both.
+    # imag: the imagined agent uses the temperature stored at its start state.
+    neuromod: {enable: False, imag: False, rule: fixed, dt: 0.08, temp0: 1.0, ach0: 1.0,
+               tau_fast_s: 1.0, tau_slow_s: 60.0, na_surprise: 0.0,
+               na_trend: 0.0, ach_surprise: 0.0, temp_min: 0.25,
+               temp_max: 4.0, ach_min: 0.5, ach_max: 1.0, warmup_s: 5.0,
+               g_lo: 0.5, g_hi: 1.5, ht_s: 1.0, vig_s: 0.0}
     # Manager-policy input conditioning (masked goals only; all default off, so the
     # manager input stays exactly feat2tensor(feat)). Each appends a stop-gradient'd
     # channel built from the PRE-edit running code Z so the manager can see what it is
@@ -552,6 +590,36 @@ defaults:
     # bypassing the duration head sample. >0 enables; used as a control (variable
     # training graph at a fixed K, no duration prior). 0 = use the emitted duration.
     goal_duration_fixed: 0
+    # --- Goal holding ported from code/dreamerv3 main (02c8f19), 2026-11-26 ---
+    # Reached-or-cap goal holding (block `goal_hold_reach`). > 0: the manager
+    # also re-decides as soon as the held goal is REACHED, i.e.
+    # cos_max(goal, deter) >= goal_reach_frac * ceiling, where the ceiling is a
+    # running mean of cos_max(decode(encode(state)), state) on replay states.
+    # Needs variable_goal_length with goal_duration_fixed = the cap. 0 = off.
+    goal_reach_frac: 0.0
+    goal_reach_rate: 0.01
+    # The reached test. cos = the rule above. mse = mean squared goal/state
+    # error <= goal_reach_mse_mult x running self-reconstruction error. done =
+    # the worker's critic expects no further gain,
+    # (1 - gamma) V(s, g) <= cos_max (1 + goal_reach_done_margin), and the
+    # match is at least goal_reach_frac x ceiling (use a LOW frac as a floor).
+    goal_reach_mode: cos
+    goal_reach_mse_mult: 2.0
+    goal_reach_done_margin: 0.0
+    # HiTS deadline reward (needs goal_duration_smdp with manager-chosen
+    # durations). 0 = off.
+    goal_deadline_frac: 0.0
+    goal_deadline_graded: False
+    # Manager-chosen durations (goal_duration_fixed 0) on the SMDP training path.
+    goal_duration_smdp: False
+    # Replay-side manager returns on the agent's REAL switch points (stored in
+    # replay as mgr_sw) instead of the current manager's counterfactual ones.
+    goal_replay_real_switch: False
+    # Variable-length holds: bootstrap the horizon-cut last hold from the FINAL
+    # imagined state. main defaults this True (fix of 2026-11-14); here it
+    # stays False so existing variable-length configs behave as before, and
+    # `goal_hold_reach` turns it on.
+    goal_duration_trailing_boot: False
     # Causal-intervention freezes (pinpad collapse study, 2026-09-30). Each is an
     # optimizer-UPDATE count (not env steps; director_og at ratio 64 does ~0.5
     # updates per env step) after which that module group's parameters are held
@@ -596,6 +664,16 @@ defaults:
     # Set it lower to stop the count bonus from crowding out the
     # reconstruction-error bonus before the first task reward is found.
     mgr_novel_weight: -1.0
+    # Surprise reward for the manager (ported from code/dreamerv3 main, block
+    # ``mgr_surprise``): a head predicts max(0, KL(post||prior) - threshold)
+    # from the features; the manager is paid its prediction on imagined states
+    # through the third critic (the mgr_novel slot). Percentile return scale
+    # with a floor, so a small surprise stays a small pull.
+    mgr_surprise: False
+    mgr_surprise_rate: 0.001
+    # Threshold = running mean + k x running std of the per-step KL.
+    mgr_surprise_k: 0.0
+    mgr_surp_retnorm: {impl: perc, rate: 0.01, limit: 1.0, perclo: 5.0, perchi: 95.0, debias: False}
     # Selection-time UCB over the goal code: when the manager picks a goal in
     # the environment rollout, draw `mgr_ucb_candidates` samples from its own
     # policy and keep the one maximising `logp + mgr_ucb_c * 1/sqrt(count+1)`.
@@ -642,6 +720,16 @@ defaults:
     worker_actent_vel: 0.1
     worker_actent_init: 1.0
     worker_actent_perdim: True
+    # Worker-only actor-critic settings (ported from code/dreamerv3 main). Each
+    # switch makes the worker use its own block instead of the shared one
+    # (which the manager keeps). Values are DreamerV3's defaults.
+    wkr_own_critic: False
+    wkr_critic: {slowtar: False, slowreg: 1.0}     # applied to imag + replay losses
+    wkr_slowvalue: {rate: 0.02, every: 1}
+    wkr_own_advnorm: False
+    wkr_advnorm: {impl: none, rate: 0.01, limit: 1e-8}
+    wkr_own_opt: False
+    wkr_opt: {lr: 1e-4, agc: 0.3, eps: 1e-20, beta1: 0.9, beta2: 0.999, momentum: True, wd: 0.0, schedule: const, warmup: 1000, anneal: 0}
     # Rao's quadratic entropy on the manager's skill head. Entropy fixes how
     # MUCH mass the manager spreads; Rao fixes how far apart, along the ordered
     # SOM codebook, the classes carrying it are. Q = sum_{a,b} p_a p_b d(a,b),
@@ -736,6 +824,9 @@ defaults:
     imag_repeat: 1
     imag_length: 16
     horizon: 333
+    # HRL per-level discount horizons as multiples of `horizon` (1 = shared).
+    mgr_horizon_scale: 1.0
+    wkr_horizon_scale: 1.0
     contdisc: True
     imag_loss:
       slowtar: False
@@ -849,6 +940,10 @@ defaults:
     # HRL replay value targets: True = reward-head prediction (behaviour before
     # 2026-10-02), False = the real replayed reward, as flat v3 does.
     repval_pred_reward: False
+    replay_mgr_td: False
+    # Importance-sampling exponent beta for prioritized replay (Schaul et al. 2016);
+    # 0 = off. Each replayed sequence's loss is scaled by (1/(N P(i)))^beta / max.
+    replay_is_beta: 0.0
     report: True
     report_gradnorms: False
     # Subset of HRL goal-proposal modes to render videos for. Director's original
@@ -1067,6 +1162,69 @@ director_og:
   # `bs4x32` last to reproduce them.
   batch_size: 16
   batch_length: 64
+
+# --- Best HRL setup from code/dreamerv3 main (02c8f19), ported 2026-11-26 ---
+# Layer in this order: director director_og wkr_ent_fixed wkr_v3
+#   goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw
+# ("worker done, cap 8"). Fear (agent.fear.weight > 0 with a `cost` obs) acts
+# on the worker under HRL; see the worker fear term in agent.py ``loss``.
+# Fixed worker entropy: the worker's adaptive entropy controller off (fixed
+# imag_loss.actent, 3e-4 under director_og); manager entropy stays adaptive.
+wkr_ent_fixed:
+  agent:
+    worker_actent_adapt: False
+
+# Worker on DreamerV3 settings: percentile return norm (floor 1), no advantage
+# normalization, EMA target critic (0.02 every step, slow-reg 1.0, no slow
+# targets), LaProp lr 1e-4 without weight decay. Manager unchanged.
+wkr_v3:
+  agent:
+    retnorm: {impl: perc, rate: 0.01, limit: 1.0, perclo: 5.0, perchi: 95.0, debias: False}
+    wkr_own_critic: True
+    wkr_own_advnorm: True
+    wkr_own_opt: True
+
+# Hold each goal until reached or 32 steps (SMDP manager return, old-goal
+# worker bootstrap). trailing_boot is main's default since 2026-11-14.
+goal_hold_reach:
+  agent:
+    variable_goal_length: True
+    goal_duration_fixed: 32
+    goal_reach_frac: 0.8
+    goal_duration_trailing_boot: True
+    mgr_reward_agg: sum
+    imag_length: 32
+    worker_timed_goals: False
+
+# Worker-done reached test: stop when (1-gamma) V <= cos x (1 + margin); frac
+# 0.5 is only a floor on the match. Layer after goal_hold_reach.
+goal_hold_done:
+  agent: {goal_reach_mode: done, goal_reach_frac: 0.5, goal_reach_done_margin: 0.0}
+
+# Cap 8: never longer than Director's hold, shorter when reached.
+goal_hold_cap8:
+  agent:
+    goal_duration_fixed: 8
+    imag_length: 16
+
+# Replay manager returns on the real switch points (mgr_sw in replay).
+goal_hold_realsw:
+  agent: {goal_replay_real_switch: True}
+
+# SOM class-step evenness (within and across blocks); layer after goal_som_line.
+goal_even:
+  agent:
+    goal_vq: {even_within: 1.0, even_across: 1.0}
+
+# Surprise in place of count novelty; reconstruction reward stays (weights 0.1 / 0.1).
+mgr_surprise:
+  agent:
+    mgr_surprise: True
+    mgr_novel_weight: 0.1
+
+# Pay only clear outliers: threshold = mean + 2 std (layer after mgr_surprise).
+mgr_surprise_k2:
+  agent: {mgr_surprise_k: 2.0}
 
 # Flat DreamerV3: no hierarchy, single actor-critic over world-model features.
 # The control for every HRL claim.
@@ -1917,11 +2075,102 @@ robot:
   env.robot.pos_penalty: 2.0
   agent.dyn.rssm.drop: 0.05
 
+# The phone camera on the real robot (docs/robot/CAMERA.md): the arena's
+# foveated vision (arena.py vision retina, e45312) -- a 48 px gaze-centred
+# retina (fovea +-4 px, reach 96 px, eccentricity-scaled) of a 192 px square
+# front-camera frame taken every 2 control steps, the gaze action low-passed
+# with tau 80 ms at half range -- and the arena's strided conv encoder.
+# Goes after `robot`:  --configs robot robot_camera
+robot_camera:
+  env.robot.camera: True
+  agent.enc.simple: {depth: 16, mults: [2, 3, 4], kernel: 3, strided: True}
+  agent.dec.simple: {depth: 16, mults: [2, 3, 4], kernel: 3, strided: True}
+
 dmc_proprio:
   <<: *size1m
   task: dmc_walker_walk
   env.dmc.image: False
   run: {steps: 1.1e6, train_ratio: 1024}
+
+# AFFECT_PLAN.md Study 1A: the stochasticity x volatility prediction task.
+# Episodes are 50-trial blocks; the action is the prediction of the next
+# outcome, reward = -(error / 30)^2. Vary capacity via .*\.rssm.deter /
+# .*\.units and compression via .*\.rssm.free_nats.
+stovol:
+  <<: *size1m
+  task: stovol_piray
+  run: {steps: 3e5, train_ratio: 256, envs: 8}
+  agent.horizon: 20
+  agent.use_hrl: False
+  agent.eval_greedy: True
+
+# AFFECT_PLAN.md Stage 2, world v2: a life for our own simulated robot
+# (embodied/envs/robot_life.py) -- balance learnt from scratch, then charger,
+# partner, energy. Goes after `robot robot_sim`:
+#   --configs robot robot_sim robot_life
+# The robot block's live-safety limits (runaway brake, drive cap, staying near
+# the start, turn and wheel penalties) are off: a life needs travel. Plain
+# train loop (not online), so the act-time neuromodulators can wrap the policy.
+robot_life:
+  env.robot.life: True
+  env.robot.sim_walls: 1.0
+  env.robot.home_radius: 0.0
+  env.robot.runaway_s: 0.0
+  env.robot.drive_cap0: 0.0
+  env.robot.pos_penalty: 0.0
+  env.robot.yaw_penalty: 0.0
+  env.robot.wheel_penalty: 0.0
+  env.robot.horizon_s: 4.0
+  # Balancing is not rewarded and bumper contact does not hurt (no cost, no
+  # fear critic): balance has to emerge from the need to reach chargers
+  # (Alex, 2026-11-24). Energy is the only reward.
+  env.robot.life_balance: 0.0
+  env.robot.cost_obs: False
+  agent.fear.weight: 0.0
+  agent.neuromod.dt: 0.01538
+  # Fovea and periphery are 32 px: three stages reach 4 px. Kernel 3, depth
+  # 16: with Saion's reference conv, kernel 5 / depth 32 asked for a 6.25 GiB
+  # buffer at batch 16 x 64 and ran out of V100 memory (e45020-e45023).
+  agent.enc.simple: {depth: 16, mults: [2, 3, 4], kernel: 3}
+  agent.dec.simple: {depth: 16, mults: [2, 3, 4], kernel: 3}
+  online_learning: False
+  run: {steps: 3e6, envs: 4, train_ratio: 512, log_every: 60, report_every: 600, save_every: 900}
+
+# AFFECT_PLAN.md Stage 2, phases A-C: robots sharing an arena (arena.py),
+# one learner for all bodies, same agent recipe as robot_life. Phase A:
+#   --configs robot robot_sim robot_life arena
+# B: --env.arena.display True; C: --env.arena.charger joint [--env.arena.display True]
+arena:
+  task: arena_life
+  run.driver_parallel: False
+  run.envs: 16
+  run.train_ratio: 128
+  env.robot.cost_obs: True
+  agent.fear.weight: 1.0
+  agent.curious.gate_key: life
+
+
+# HRL in the arena at the flat arena's scale: put after the HRL blocks
+# (director ... goal_hold_realsw), which bring size6m, ratio 64 and 4M steps.
+# Restores the robot model size, the robot_life encoder and the arena run
+# settings so HRL vs flat (e45113-14) differs only in the agent.
+arena_hrl_scale:
+  <<: *size1m
+  .*\.units: 256
+  agent:
+    .*\.rssm: {deter: 512, hidden: 256, classes: 4}
+  agent.enc.simple: {depth: 16, mults: [2, 3, 4], kernel: 3}
+  agent.dec.simple: {depth: 16, mults: [2, 3, 4], kernel: 3}
+  run: {steps: 3e6, envs: 16, train_ratio: 128, log_every: 60, report_every: 600, save_every: 900}
+
+# AFFECT_PLAN.md Stage 2: a life in Tojo's SPR arena at 12.5 Hz (repeat 4).
+# Return horizon 100 steps = 8 s.
+spr_life:
+  <<: *size12m
+  task: spr_life
+  run: {steps: 1e6, train_ratio: 256, envs: 4}
+  agent.horizon: 100
+  agent.use_hrl: False
 
 dmc_vision:
   task: dmc_walker_walk
@@ -2271,3 +2520,15 @@ robot_hrl:
   agent.use_hrl: True
   agent.worker_actent_adapt: False
   agent.mgr_expl_weight: 0.0
+
+# Replay priority = manager's replay-side TD error (2026-12-07, ported from
+# main e285344 on 12-09); see Agent.replay_mgr_td. Half the batch
+# prioritized, half uniform.
+replay_mgrtd:
+  agent: {replay_mgr_td: True}
+  replay:
+    fracs: {uniform: 0.5, priority: 0.5, recency: 0.0}
+
+# TD priority with importance weights, fixed beta 0.6 (R2D2's value); ported from main b44a0aa (2026-12-14).
+replay_is06:
+  agent: {replay_is_beta: 0.6}

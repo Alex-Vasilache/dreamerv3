@@ -108,7 +108,7 @@ class ReportMixin:
     metrics.update(mets)
     if self.use_hrl and bool(getattr(self.config, 'report_code_diag', False)):
       metrics.update(self._code_diag(outs['repfeat']))
-    if self.use_hrl and self.mgr_novel:
+    if self.use_hrl and self.mgr_novel and getattr(self, '_use_code_counts', False):
       # Coverage pictures of the two count tables. Built here, in report, and
       # never in the train step: report runs on ``report_every``, so this costs
       # nothing per gradient step. The flat cell index is lexicographic over
@@ -189,6 +189,7 @@ class ReportMixin:
     if need_mgr:
       mgr_skills = self._manager_skills_on_sequence(rep)
       mgr_skills.pop('countdown', None)
+      mgr_skills.pop('switch', None)
       mgr_goals = sg(self._goals_from_skills(mgr_skills, bdims=2))
       mgr_goal_feat = self._feat_from_goal(mgr_goals)
       _, _, recons_mgr = self.dec(dec_carry, mgr_goal_feat, reset_s, training=False)

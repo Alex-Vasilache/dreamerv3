@@ -144,6 +144,9 @@ def main(argv=None):
 
   args = elements.Config(
       **config.run,
+      neuromod=dict(config.agent.neuromod, horizon=config.agent.horizon),
+      faces=bool(config.task.startswith('arena')
+                 and config.env.arena.get('faces', False)),
       replica=config.replica,
       replicas=config.replicas,
       logdir=config.logdir,
@@ -158,7 +161,11 @@ def main(argv=None):
       online_publish_every=config.online_publish_every,
       # The phone's face (env.robot.weights_emotion) needs the critic and the
       # reward head in the published weights, beside the acting ones.
-      online_publish_extra=('^(val|rew|cval|cst|retnorm|cretnorm)/' if bool(
+      # Under HRL the readout's critic is the manager's (mgr_extr_val and its
+      # valnorm); a flat agent has neither, so the regex is the same for both.
+      online_publish_extra=(
+          '^(val|rew|cval|cst|retnorm|cretnorm|mgr_extr_val|mgr_extr_valnorm)/'
+          if bool(
           config.env.get('robot', {}).get('weights_emotion', False)) else ''),
       online_replay_sync_interval=config.online_replay_sync_interval,
       online_max_train_repeats=config.online_max_train_repeats,
@@ -420,7 +427,8 @@ def make_replay(config, folder, mode='train', tag=True):
     directory /= f'{config.replica:05}'
   kwargs = dict(
       length=length, capacity=int(capacity), online=config.replay.online,
-      chunksize=config.replay.chunksize, directory=directory)
+      chunksize=config.replay.chunksize, directory=directory,
+      is_beta=float(getattr(config.agent, 'replay_is_beta', 0.0)))
   if folder == 'replay' and config.online_learning:
     kwargs['save_wait'] = True
     if mode == 'train' and config.replay.get('holdout', 0.0):
@@ -462,6 +470,9 @@ def make_env(config, index, **overrides):
       'minecraft': 'embodied.envs.minecraft:Minecraft',
       'loconav': 'embodied.envs.loconav:LocoNav',
       'pinpad': 'embodied.envs.pinpad:PinPad',
+      'stovol': 'embodied.envs.stovol:StoVol',
+      'spr': 'embodied.envs.spr_life:SPRLife',
+      'arena': 'embodied.envs.arena:Arena',
       'robot': 'embodied.envs.robot:SmartphoneRobot',
       'langroom': 'embodied.envs.langroom:LangRoom',
       'procgen': 'embodied.envs.procgen:ProcGen',
@@ -475,16 +486,29 @@ def make_env(config, index, **overrides):
     ctor = getattr(module, cls)
   kwargs = config.env.get(suite, {})
   kwargs.update(overrides)
+  if suite == 'arena':
+    # Slots of one world share a seed; the slot is index % robots.
+    kwargs.pop('use_seed', None)
+    kwargs['seed'] = int(config.seed)
+    kwargs['index'] = index
   if kwargs.pop('use_seed', False):
     kwargs['seed'] = hash((config.seed, index)) % (2 ** 32 - 1)
   if kwargs.pop('use_logdir', False):
     kwargs['logdir'] = elements.Path(config.logdir) / f'env{index}'
-  if suite == 'robot' and kwargs.get('onboard') and config.agent.use_hrl:
-    # The phone's numpy policy is the flat actor only; it has no manager or
-    # goal decoder. Act from here over the pipelined link instead.
-    print('[robot] onboard policy needs a flat agent; HRL acts from the '
-          'trainer (env.robot.onboard False)')
-    kwargs['onboard'] = False
+  if suite == 'robot' and config.agent.use_hrl and (
+      kwargs.get('onboard') or kwargs.get('sim_phone')):
+    # The phone's numpy policy runs the HRL acting path (manager, goal
+    # decoder, reach test, worker) for the arms deploy/export.py supports;
+    # for any other HRL agent act from here over the pipelined link instead.
+    from dreamerv3.deploy import export as exportlib
+    why = exportlib.hrl_unsupported(config)
+    if why and kwargs.get('sim_phone'):
+      raise ValueError(f'env.robot.sim_phone: the numpy policy cannot run '
+                       f'this HRL agent ({why})')
+    if why:
+      print(f'[robot] the onboard numpy policy cannot run this HRL agent '
+            f'({why}); HRL acts from the trainer (env.robot.onboard False)')
+      kwargs['onboard'] = False
   if suite == 'robot' and (kwargs.get('onboard') or kwargs.get('sim_phone')):
     # The env pushes policy weights to the phone, so it has to be able to build
     # the on-device .npz -- which needs the agent config, not just env.robot.
@@ -500,14 +524,19 @@ def make_env(config, index, **overrides):
   # Other suites apply action repeat inside their own constructor; the robot
   # cannot, because the phone owns the control clock and must keep sensing at
   # full rate while the agent decides less often.
-  repeat = kwargs.pop('repeat', 1) if suite == 'robot' else 1
+  repeat = kwargs.pop('repeat', 1) if suite in ('robot', 'spr') else 1
   if suite == 'robot':
     kwargs.pop('horizon_s', None)  # agent-side, see robot_timing
     # env.robot.sim: the same task against a simulated body (robot_sim.py).
     sim = {k: kwargs.pop(k) for k in list(kwargs) if k.startswith('sim')}
+    # env.robot.life: a life in an arena (robot_life.py, AFFECT_PLAN.md).
+    life = {k: kwargs.pop(k) for k in list(kwargs) if k.startswith('life')}
     model = sim.pop('sim_model', 'pendulum')  # runs from before MuJoCo
     if sim.pop('sim', False):
-      if model == 'mujoco':
+      if model == 'mujoco' and life.pop('life', False):
+        from embodied.envs import robot_life
+        ctor = bind(robot_life.RobotLife, **sim, **life)
+      elif model == 'mujoco':
         from embodied.envs import robot_mujoco
         ctor = bind(robot_mujoco.RobotMujoco, **sim)
       else:
@@ -548,6 +577,10 @@ def wrap_env(env, config):
   for name, space in env.act_space.items():
     if not space.discrete:
       env = embodied.wrappers.ClipAction(env, name)
+  if config.agent.neuromod.enable:
+    from embodied.core.neuromod import NeuromodObs
+    env = NeuromodObs(env, config.agent.neuromod.temp0,
+                      config.agent.neuromod.ach0)
   if config.env.get('action_delay', 0):
     env = embodied.wrappers.ActionDelay(env, config.env.action_delay)
   if config.env.get('realtime_hz', 0):

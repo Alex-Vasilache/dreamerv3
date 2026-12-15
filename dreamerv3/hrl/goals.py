@@ -20,6 +20,40 @@ sg = lambda xs, skip=False: xs if skip else jax.lax.stop_gradient(xs)
 sample = lambda xs: jax.tree.map(lambda x: x.sample(nj.seed()), xs)
 
 
+class ReachCeil(nj.Module):
+  """Running ceiling for the goal-reached test (``goal_reach_frac``).
+
+  Holds an EMA of ``cos_max(decode(encode(state)), state)`` on replay states:
+  the best match the goal autoencoder can express for the state the agent is
+  actually in. ``reached`` compares the goal/state match against a fraction of
+  this, so the threshold follows the run's own goal-code quality instead of
+  being a per-task constant. A module (not a bare Variable) so the value has a
+  ``goal_reach/`` name prefix and travels to the actor with the policy params.
+  """
+
+  def __init__(self, rate=0.01):
+    self.rate = float(rate)
+    self.ceil = nj.Variable(lambda: jnp.ones((), f32), name='ceil')
+    # Running self-reconstruction MSE (reference for ``goal_reach_mode: mse``).
+    self.mse = nj.Variable(lambda: jnp.zeros((), f32), name='mse')
+
+  def read(self):
+    return sg(self.ceil.read())
+
+  def read_mse(self):
+    return sg(self.mse.read())
+
+  def update(self, self_cos, training=True, self_mse=None):
+    prev = self.ceil.read()
+    new = prev + self.rate * (sg(f32(self_cos)).mean() - prev)
+    if training:
+      self.ceil.write(new)
+      if self_mse is not None:
+        pm = self.mse.read()
+        self.mse.write(pm + self.rate * (sg(f32(self_mse)).mean() - pm))
+    return new
+
+
 class GoalCodeMixin:
   """Goal-code helpers mixed into ``dreamerv3.agent.Agent``."""
 
@@ -96,6 +130,58 @@ class GoalCodeMixin:
       feat = feat * goal_mask.expand_groups(keep, feat.shape[-1]).astype(feat.dtype)
     cos = goal_reward_cosine_max(goal, feat)
     return imag_reward_pad(cos[:, 1:])
+
+  def _wkr_deadline_reward(self, cos_rew, switch):
+    """HiTS deadline reward from the per-step match ``cos_rew`` (B, T).
+
+    1 where a hold ends (``switch``, step 0 excluded) and the match there is
+    >= goal_deadline_frac x the running ceiling, else 0 everywhere."""
+    dl = f32(switch).at[:, 0].set(0.0)
+    tau = self.goal_deadline_frac * self.goal_reach_ceil.read()
+    hit = f32(cos_rew >= tau)
+    n = jnp.maximum(dl.sum(), 1.0)
+    mets = {'deadline_hit': (hit * dl).sum() / n,
+            'deadline_cos': (cos_rew * dl).sum() / n,
+            'deadline_tau': tau}
+    if getattr(self, 'goal_deadline_graded', False):
+      return cos_rew * dl, mets
+    return hit * dl, mets
+
+  def _goal_reach_tau(self):
+    """Reached threshold on cos_max: ``goal_reach_frac`` x the running ceiling."""
+    return self.goal_reach_frac * self.goal_reach_ceil.read()
+
+  def _goal_reached(self, goal, feat, skill=None):
+    """Has the state reached the held goal? ``cos_max(goal, deter) >= tau``.
+
+    The same quantity the worker is rewarded for (``_wkr_goal_reward``), so
+    "reached" and the worker's objective cannot drift apart. ``goal`` is the
+    decoded goal ``(..., D)`` in force BEFORE this step's manager decision;
+    returns a bool array of the leading shape. ``goal_reach_mode`` selects the
+    test (see ``Agent.__init__``); ``skill`` is the held skill dict, needed
+    only when the worker conditions on the code."""
+    deter = sg(f32(self.feat2deter(feat)))
+    goal = sg(f32(goal))
+    cos = goal_reward_cosine_max(goal, deter)
+    mode = getattr(self, 'goal_reach_mode', 'cos')
+    if mode == 'mse':
+      err = ((goal - deter) ** 2).mean(-1)
+      return err <= self.goal_reach_mse_mult * self.goal_reach_ceil.read_mse()
+    if mode == 'done':
+      # Worker "done": its critic expects no further gain from pursuing this
+      # goal. V(s, g) is the discounted sum of future match rewards; freezing
+      # the current match forever is worth cos / (1 - gamma). Stop when the
+      # former does not exceed the latter. The low match floor keeps an
+      # untrained (zero) critic from ending every hold.
+      goal_in = goal if skill is None else self._wkr_goal_in(goal, skill)
+      inp = self._feat_goal2tensor(
+          feat, goal_in, countdown=jnp.zeros(deter.shape[:-1] + (1,), f32))
+      voff, vscale = self.wkr_goal_valnorm.stats()
+      v = sg(f32(self.wkr_goal_val(inp, 1).pred()) * vscale + voff)
+      gamma = 1.0 - 1.0 / float(self.config.horizon)
+      stop = (1.0 - gamma) * v <= cos * (1.0 + self.goal_reach_done_margin)
+      return jnp.logical_and(stop, cos >= self._goal_reach_tau())
+    return cos >= self._goal_reach_tau()
 
   def _mgr_expl_reward(self, imgfeat):
     """Manager exploration reward: ``elbo_reward`` with ``adver_impl=squared``.

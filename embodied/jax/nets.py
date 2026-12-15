@@ -57,8 +57,53 @@ def _conv_general_dilated_nhwc_reference(
   return jnp.transpose(y, (2, 0, 1, 3))
 
 
+def _conv_general_dilated_nhwc_shift(
+    x, kernel, strides, padding, feature_group_count=1):
+  """Same as the reference conv, as a sum over kernel offsets of a strided
+  slice times a matmul: memory is output-sized instead of materialising every
+  patch (the reference needs ~9 GB per op at 64 px images, 1024 per batch).
+  Uses only slices and dot products, so it avoids cuDNN like the reference."""
+  if feature_group_count != 1:
+    raise NotImplementedError(feature_group_count)
+  stride_y, stride_x = strides
+  kernel_y, kernel_x, cin, _ = kernel.shape
+  if padding.upper() == 'SAME':
+    pad_y0, pad_y1 = _same_pad_1d(x.shape[1], kernel_y, stride_y)
+    pad_x0, pad_x1 = _same_pad_1d(x.shape[2], kernel_x, stride_x)
+    x = jnp.pad(
+        x, ((0, 0), (pad_y0, pad_y1), (pad_x0, pad_x1), (0, 0)))
+  elif padding.upper() != 'VALID':
+    raise NotImplementedError(padding)
+  batch, height, width, _ = x.shape
+  out_h = (height - kernel_y) // stride_y + 1
+  out_w = (width - kernel_x) // stride_x + 1
+  y = None
+  for dy in range(kernel_y):
+    for dx in range(kernel_x):
+      xs = jax.lax.slice(
+          x, (0, dy, dx, 0),
+          (batch, dy + (out_h - 1) * stride_y + 1,
+           dx + (out_w - 1) * stride_x + 1, cin),
+          (1, stride_y, stride_x, 1))
+      term = jnp.einsum('bhwc,co->bhwo', xs, kernel[dy, dx])
+      y = term if y is None else y + term
+  return y
+
+
 def conv_general_dilated_nhwc(
     x, kernel, strides, padding, feature_group_count=1):
+  if _CONV_IMPL == 'shift':
+    return _conv_general_dilated_nhwc_shift(
+        x, kernel, strides, padding, feature_group_count)
+  if _CONV_IMPL == 'auto':
+    # Reference (faster) unless its patch tensor would exceed ~1.5 GB, then
+    # the output-sized shift form (64 px images: the full-resolution layers).
+    ky, kx, cin, _ = kernel.shape
+    oh = -(-x.shape[1] // strides[0]); ow = -(-x.shape[2] // strides[1])
+    patch_bytes = x.shape[0] * oh * ow * ky * kx * cin * 4
+    fn = (_conv_general_dilated_nhwc_shift if patch_bytes > 1.5e9
+          else _conv_general_dilated_nhwc_reference)
+    return fn(x, kernel, strides, padding, feature_group_count)
   if _USE_REFERENCE_CONV:
     return _conv_general_dilated_nhwc_reference(
         x, kernel, strides, padding, feature_group_count)

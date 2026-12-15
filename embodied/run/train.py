@@ -63,7 +63,8 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
       epstats.add(result)
 
   fns = [bind(make_env, i) for i in range(args.envs)]
-  driver = embodied.Driver(fns, parallel=not args.debug)
+  driver = embodied.Driver(
+      fns, parallel=not args.debug and args.get('driver_parallel', True))
   driver.on_step(lambda tran, _: step.increment())
   driver.on_step(lambda tran, _: policy_fps.step())
   driver.on_step(replay.add)
@@ -106,6 +107,17 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
 
   print('Start training loop')
   policy = lambda *args: agent.policy(*args, mode='train')
+  nm = dict(args.get('neuromod', {}) or {})
+  if nm.pop('enable', False):
+    from embodied.core.neuromod import Neuromod
+    policy = Neuromod(**nm).wrap(policy)
+  if args.get('faces', False):
+    # Each robot's face on its phone screen (arena faces), from its own
+    # feelings readout (embodied/core/feelings.py).
+    from embodied.core.feelings import FaceHook
+    assert args.neuromod.enable, 'faces need agent.neuromod.enable'
+    policy = FaceHook(1.0 / float(args.neuromod.dt),
+                      int(args.neuromod.horizon)).wrap(policy)
   driver.reset(agent.init_policy)
   while step < args.steps:
 
