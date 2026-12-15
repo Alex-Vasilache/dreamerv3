@@ -132,6 +132,7 @@ class JumpyAgent(embodied.jax.Agent):
     self.expl_mean = bool(jc.get('expl_mean', False))
     self.expl_disc = bool(jc.get('expl_disc', False))
     self.her_const = bool(jc.get('her_const', False))
+    self.pen_tau = bool(jc.get('pen_tau', False))
     # Penalty in the manager's task return; default = unc_pen. 0 leaves the
     # manager free to pick goals in unfamiliar regions (where the novelty
     # bonus points) while the worker still avoids uncertain macros.
@@ -1004,7 +1005,10 @@ class JumpyAgent(embodied.jax.Agent):
             deter, lsig, stoch, macro)
       h1, ls1, z1, dis = sg(h1), sg(ls1), sg(z1), sg(dis)
       # Epistemic penalty (design eq. 16): head disagreement only.
-      pen = self.unc_pen * dis
+      # pen_tau: penalty as a rate (x duration), like the rewards. Per jump,
+      # a negative cost per jump plus gamma ** tau discounting pays the
+      # policy to take the longest jumps (h2212: tau -> 30, entropy -0.8).
+      pen = self.unc_pen * dis * (tau if self.pen_tau else 1.0)
       # Goal reward: per jump by default; with wrew_tau, cosine x duration
       # (the integral of Director's per-step reward, same units as the task
       # reward, which the jump readout sums over the jump's steps). Per jump,

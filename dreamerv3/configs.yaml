@@ -163,6 +163,7 @@ defaults:
       expl_mean: False
       expl_disc: False
       her_const: False
+      pen_tau: False
       lam: 0.95
       wkr_ent: 3e-4
       mgr_ent: 1e-3
@@ -2557,6 +2558,9 @@ jmrepval:
 # HER only from real macros that held one action.
 jfix:
   agent.jumpy: {expl_mean: True, expl_disc: True, wrew_tau: True, her_const: True}
+# 12-15: uncertainty penalty x jump duration (a rate, like the rewards).
+jpentau:
+  agent.jumpy.pen_tau: True
 # 12-16: uncertainty penalty on the worker only, not in the manager's return.
 jpenwkr:
   agent.jumpy.unc_pen_mgr: 0.0
