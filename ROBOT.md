@@ -234,7 +234,7 @@ Config blocks in `dreamerv3/configs.yaml`, layered left to right:
 |---|---|
 | `robot` | the default, complete on its own: balancing, flat DreamerV3, continuous per-wheel actions, the fast settings from the real-time cartpole sweep ([docs/robot/SIM_PHONE.md](docs/robot/SIM_PHONE.md)) |
 | `robot_command` | after `robot`: balance while following a command, see below |
-| `robot_hrl` | after `robot`, with `director director_og` first: the HRL agent (OG Director), tuned for the robot ([docs/robot/SIM_ROBOT.md](docs/robot/SIM_ROBOT.md)); acts from the trainer, not the phone |
+| `robot_hrl` | after `robot`, with `director director_og` first: the HRL agent (OG Director), tuned for the robot ([docs/robot/SIM_ROBOT.md](docs/robot/SIM_ROBOT.md)); acts on the phone like the flat agent (manager, goal decoder and worker in numpy, [docs/robot/ONDEVICE_POLICY.md](docs/robot/ONDEVICE_POLICY.md) section 6) for the arms `deploy/export.py:hrl_unsupported` accepts (e.g. `goal_som_line goal_even goal_hold_*`); other HRL arms still act from the trainer. Needs the phone's `numpy_policy.py` and `policy_runner.py` from 2026-12-14 or later |
 | `robot_sim` | last: the robot task against a simulated balancing body, paced to real time, no robot |
 | `sim_phone`, `sim_phone_fast` | cartpole paced to real time, no robot |
 

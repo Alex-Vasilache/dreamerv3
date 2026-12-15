@@ -214,3 +214,40 @@ brightens the eyes, with a fine tremor near full drive. Before/after sheet:
 To the phone: `tools/robot/dev/push_python.sh dreamerv3/deploy/policy_runner.py
 dreamerv3/deploy/emotion.py` and `adb push tools/robot/face/face.html
 /sdcard/Android/data/jp.oist.abcvlib.dreamerBridge/files/face.html`.
+
+## Changes 2026-12-14: the arena's feelings, voice and eyes on the phone
+
+The live robot now shows the same affect as the arena videos.
+
+- **Feelings.** The phone runs the arena readout (`embodied/core/feelings.py`,
+  divisive normalisation at half gain) as `emotion.EmotionFeelings`, the
+  default model (`env.robot.emotion_model feelings`; `v2`/`v1` stay
+  selectable). Every control step: KL(post‖prior), H[prior], H[post] from the
+  numpy world model and the critic's value (`val`; HRL: `mgr_extr_val`,
+  denormalised) → DA, NA, 5-HT, ACh → P, A, D. The face gets `valence` = P,
+  `arousal` = 0.45 + 0.5 A, `dominance` = D, no pain channel (as the arena
+  faces since 12-02). `/ws` `emotion` also carries `P A D DA NA 5HT ACh`, the
+  raw inputs, `voice_*` and `body_pain`. The readout matches feelings.py
+  exactly on the same inputs (`embodied/tests/test_feelings_phone.py`).
+- **Voice.** `voice_from_pad` (f0, contour, tract; robot identity `?who=0|1`,
+  VOICE_ID) rendered sample for sample as `tools/voice_synth.py synth()`
+  (source-filter, 180–720 Hz, syllables gated at amp 0.12), in a
+  ScriptProcessor. Loudness `?loud=gated` (default, the videos' `--style
+  gated`: max(A, 0)^1.5) or `soft` (voice_from_pad's 0.3 + 0.55 A). The JS
+  synth matches synth() to 1e-5 (`window.__synthRender`). The 11-06 babble
+  voice: `?voice=babble`.
+- **Eyes.** The arena's Oculomotor (natural): fixations, minimum-jerk
+  saccades of 21 ms + 2.2 ms/deg after a gamma wait (mean 0.25 s),
+  microsaccades and drift. The arena's target is the policy's gaze action;
+  the phone policy has none, so the target is the page's affect-driven choice
+  (dominance: steady vs averted and down; arousal: how often), optionally plus
+  the wheels' turn (`?turnlook=0.5`; sign unchecked on the robot).
+- **Numbers.** P, A, D in fixed monospace slots along the bottom of the face
+  (`?pad=0` hides them); a neuromodulator panel under the strips.
+
+To the phone (no APK rebuild): `tools/robot/dev/push_python.sh
+dreamerv3/deploy/emotion.py dreamerv3/deploy/policy_runner.py
+dreamerv3/deploy/numpy_policy.py` (policy_runner now needs numpy_policy's
+`finish(is_first=)`), and `adb push tools/robot/face/face.html
+/sdcard/Android/data/jp.oist.abcvlib.dreamerBridge/files/face.html`. The
+trainer needs `--env.robot.weights_emotion True`.

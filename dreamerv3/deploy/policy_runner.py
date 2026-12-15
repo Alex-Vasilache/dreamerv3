@@ -123,6 +123,13 @@ def impact_pain(rate, prev_rate, iota0, iota1):
   return min(1.0, max(0.0, (impact - float(iota0)) / span)), impact
 
 
+def emotion_lib_voice(sig, who=None):
+  """The arena's readout voice (arena.voice_from_pad, soft loudness) for
+  the feelings in `sig`, for logs; the face page computes its own."""
+  import emotion as emotion_lib  # noqa: E402  (flat layout on the phone)
+  return emotion_lib.voice_from_pad(sig['P'], sig['A'], sig['D'], 0.0, who)
+
+
 class PolicyRunner:
 
   def __init__(self, path=None):
@@ -183,13 +190,16 @@ class PolicyRunner:
     self.impact = 0.0
     self._rate = None
     # The emotion model (deploy/emotion.py) and its switches, from the
-    # trainer's settings: 'v2' (pleasure, arousal, dominance) or 'v1'.
+    # trainer's settings: 'feelings' (the sim arena's readout, P/A/D from
+    # four neuromodulators; default since 12-14), 'v2' (pleasure, arousal,
+    # dominance) or 'v1'. 'feelings' takes FeelReadout options as a dict
+    # under 'feelings' (e.g. sigma0, norm) and 'voice_id' (VOICE_ID slot).
     # efference: score arousal against a prior step taken with the
     # intended action (before the reflex and the limits). Arousal
     # 'pearce_hall' since 11-14 (the bake-off winner): eta per control step,
     # z over arousal_z_s seconds. empower_s: the pause between empowerment
     # rollouts (EMPOWER_S if unset).
-    self.emotion_cfg = dict(model='v2', arousal='pearce_hall_now', empower_steps=16,
+    self.emotion_cfg = dict(model='feelings', arousal='pearce_hall_now', empower_steps=16,
                             efference=False, arousal_eta=0.07, arousal_z_s=60.0)
     self.emp_n = 0         # empowerment rollouts finished
     self.emp_ms = 0.0      # the last one's compute time (without the gaps)
@@ -214,6 +224,12 @@ class PolicyRunner:
     self._chosen = None
     self._applied = None
     self._theta = None
+    # The camera (numpy_vision.Eye; docs/robot/CAMERA.md): built from the
+    # manifest's meta['camera'] when a camera policy installs, or set by the
+    # app from the trainer's hello. The app feeds it frames; observe() adds
+    # its 'eye' and 'gaze_pos', act() moves the gaze (gaze_act: the action).
+    self.eye = None
+    self.gaze_act = None
     if path and os.path.exists(path):
       self.load_path(path, stamp='initial')
 
@@ -237,9 +253,22 @@ class PolicyRunner:
     self.policy = policy
     self.stamp = stamp
     self._pre = None
-    if self.carry is None:
-      self.carry = policy.initial()
+    fresh = policy.initial()
+    if self.carry is None or set(self.carry) != set(fresh) or any(
+        np.shape(self.carry[k]) != np.shape(fresh[k]) for k in fresh):
+      # First weights, or a different kind of policy (flat <-> HRL, another
+      # size): its carry cannot continue this one.
+      self.carry = fresh
+      self.is_first = True
     self._install_emotion(policy)
+    cam = policy.meta.get('camera')
+    if cam and (self.eye is None or self.eye.retina.out != cam['eye']):
+      try:
+        from numpy_vision import Eye   # flat layout on the phone
+      except ImportError:
+        from dreamerv3.deploy.numpy_vision import Eye
+      source = self.eye.source if self.eye is not None else None
+      self.eye = Eye(source=source, **cam)
     return policy.meta
 
   FEEL_EVERY = 4
@@ -258,14 +287,22 @@ class PolicyRunner:
     except ImportError:
       return
     cfg = self.emotion_cfg
-    v2 = cfg.get('model', 'v2') == 'v2' and hasattr(emotion_lib, 'EmotionV2')
+    model = cfg.get('model', 'feelings')
+    if model == 'feelings' and not hasattr(emotion_lib, 'EmotionFeelings'):
+      model = 'v2'   # an older emotion.py on the phone
+    v2 = model == 'v2' and hasattr(emotion_lib, 'EmotionV2')
+    want = 'feelings' if model == 'feelings' else 'v2' if v2 else 'v1'
     with self._emo_lock:
       emo = self.emotion
-      if emo is not None and (getattr(emo, 'version', 'v1') == 'v2') == v2:
-        if v2:
+      if emo is not None and getattr(emo, 'version', 'v1') == want:
+        if want != 'v1':
           emo.set_policy(policy)   # keep the running normalisation
         else:
           emo.p = policy
+      elif want == 'feelings':
+        hz = float(policy.meta.get('obs_scale', {}).get('hz', 65.0))
+        self.emotion = emotion_lib.EmotionFeelings(
+            policy, hz=hz, **dict(cfg.get('feelings') or {}))
       elif v2:
         hz = float(policy.meta.get('obs_scale', {}).get('hz', 65.0))
         self.emotion = emotion_lib.EmotionV2(
@@ -327,6 +364,8 @@ class PolicyRunner:
     emo = self.emotion
     if emo is None or getattr(self.policy, 'last_post', None) is None:
       return
+    if getattr(emo, 'version', 'v1') == 'feelings':
+      return self._feel_feelings(emo, reward)
     if getattr(emo, 'version', 'v1') == 'v2':
       return self._feel_v2(emo, reward)
     acc = self._feel
@@ -365,6 +404,34 @@ class PolicyRunner:
       print('dreamerBridge: emotion failed: %s' % e)
       self.emotion = None
     self._feel = [0.0, 0, False, 0.0, 0.0]
+
+  def _feel_feelings(self, emo, reward):
+    """emotion.EmotionFeelings, every control step (the arena steps its
+    readout at its control rate; the time constants are in seconds). The
+    face page reads P, A, D: `valence` = P, `arousal` = the arena face's
+    0.45 + 0.5 A, `dominance` = D, and no pain channel (as the arena's
+    faces since 12-02; body pain only enters through the reward)."""
+    deter, stoch, logit = self.policy.last_post
+    try:
+      with self._emo_lock:
+        sig = emo.step(deter, logit, stoch, reward, is_first=self.was_first)
+      who = self.emotion_cfg.get('voice_id')
+      self.emotion_state = dict(
+          model='feelings', P=sig['P'], A=sig['A'], D=sig['D'],
+          DA=sig['dopamine'], NA=sig['noradrenaline'], **{'5HT': sig['serotonin']},
+          ACh=sig['acetylcholine'],
+          valence=sig['P'], arousal=sig['face_a'], dominance=sig['D'],
+          mood=sig['P'], pain=0.0, body_pain=min(float(self.pain[0]), 1.0),
+          td=sig['delta'], td_faded=sig['mood'], value=sig['value'],
+          surprise=sig['surprise'], prior_ent=sig['prior_ent'],
+          post_ent=sig['post_ent'], unexpected=sig['unexpected'],
+          **dict(zip(('voice_amp', 'voice_f0', 'voice_contour', 'voice_tract'),
+                     emotion_lib_voice(sig, who))),
+          reward=float(reward), **self._body_state())
+      self._detect_event(sig['face_a'])
+    except Exception as e:  # noqa: BLE001 -- the face is never worth a crash
+      print('dreamerBridge: emotion failed: %s' % e)
+      self.emotion = None
 
   def _feel_v2(self, emo, reward):
     """emotion.EmotionV2: each step's outcome (reward minus pain) fades in
@@ -475,7 +542,8 @@ class PolicyRunner:
                       ('empower_s', 'empower_s'),
                       ('dominance', 'dominance'),
                       ('evidence_k', 'evidence_k'),
-                      ('evidence_s', 'evidence_s')):
+                      ('evidence_s', 'evidence_s'),
+                      ('feelings', 'feelings'), ('voice_id', 'voice_id')):
       if settings.get(key) is not None:
         cfg[name] = settings[key]
     if cfg != self.emotion_cfg or changed:
@@ -528,6 +596,8 @@ class PolicyRunner:
     self._pre = None
     self._rate = None
     self.fatigue.reset()
+    if self.eye is not None:
+      self.eye.reset()
 
   def observe(self, sensors, command=None, track=True):
     """Sensor dict -> the observation the network expects.
@@ -569,6 +639,8 @@ class PolicyRunner:
       self.prev_dist = dist
       obs['position'] = np.clip(
           self.pos * s['obs_pos_scale'], -clip, clip).astype(np.float32)
+    if self.eye is not None:
+      obs.update(self.eye.observe(advance=track))
     return obs
 
   def limit(self, act):
@@ -585,7 +657,10 @@ class PolicyRunner:
     The next step's RSSM input is what really happened, as in replay."""
     self._applied = [float(a) for a in act]
     if self.carry is not None:
-      self.carry = dict(self.carry, prevact=np.asarray(act, np.float32))
+      # Only the wheels' part is replaced: a gaze action (camera) stays.
+      prev = self.carry['prevact']
+      self.carry = dict(self.carry, prevact=np.concatenate([
+          np.asarray(act, np.float32), prev[len(act):]]).astype(np.float32))
       self._pre = None
     self._efference(act)
     if (self.body is not None and self._theta is not None
@@ -652,6 +727,11 @@ class PolicyRunner:
     t0 = time.monotonic()
     self._pre = (self.carry, self.is_first,
                  self.policy.precompute(self.carry, self.is_first))
+    if self.eye is not None and self.policy.meta.get('cnn'):
+      # The next image is fixed already (the gaze moved in act(); the frame
+      # is the newest now), so the conv encoder runs here too, off the
+      # sensor-to-wheels path; act() finds its tokens cached.
+      self.policy.image_tokens(self.eye.prepare())
     self.last_prepare_ms = (time.monotonic() - t0) * 1e3
 
   def act(self, sensors, command=None):
@@ -684,7 +764,10 @@ class PolicyRunner:
       self.prepared += 1
     else:
       deter = self.policy.precompute(self.carry, self.is_first)
-    act, self.carry = self.policy.finish(obs, self.carry, deter, mode=self.mode)
+    # is_first: an HRL policy's manager re-decides on a reset (its carry
+    # from reset() already would; this also covers a carry kept across one).
+    act, self.carry = self.policy.finish(obs, self.carry, deter, mode=self.mode,
+                                         is_first=self.was_first)
     # The efference state computed at the last applied() belongs to this
     # step's posterior (none at an episode's first step).
     self._eff_deter = None if self.was_first else self._eff_next
@@ -693,6 +776,11 @@ class PolicyRunner:
     self.steps += 1
     self.last_ms = (time.monotonic() - t0) * 1e3
     self._chosen = [float(act[0]), float(act[1])]
+    if self.eye is not None and len(act) > 2:
+      # The gaze action after the wheels' (sorted action keys): the next
+      # observation is taken where it moved the eye, as in the arena.
+      self.gaze_act = [float(a) for a in act[2:4]]
+      self.eye.move(self.gaze_act)
     self._intended = list(self._chosen)
     return obs, list(self._chosen)
 
@@ -907,6 +995,18 @@ class PolicyRunner:
             carry['deter'], carry['stoch'], _np.zeros(2, _np.float32))),
         ('stoch', lambda: p._obs_stoch(deter, tokens)),
         ('actor', lambda: p._actor(deter, stoch, 'train')),
-        ('total', lambda: p.step(obs, carry, is_first=False)),
     ]
+    if getattr(p, 'hrl', None):
+      # HRL: the manager and the goal decoder run only when the manager
+      # decides (every few steps); the reach test runs on the others.
+      # 'total' below is a deciding step (the carry is fresh).
+      skill = p._sample_skill(p._manager_logits(deter, stoch)['skill'], 'eval')
+      goal = p._decode_goal(skill)
+      parts += [
+          ('manager', lambda: p._manager_logits(deter, stoch)),
+          ('goaldec', lambda: p._decode_goal(skill)),
+      ]
+      if p.hrl.get('reach_mode'):
+        parts.append(('reach', lambda: p._reached(goal, deter, stoch)))
+    parts.append(('total', lambda: p.step(obs, carry, is_first=False)))
     return '  '.join(f'{name} {timeit(fn):.2f}ms' for name, fn in parts)

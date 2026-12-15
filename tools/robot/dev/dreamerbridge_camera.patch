@@ -1,0 +1,420 @@
+diff --git a/apps/dreamerBridge/src/main/java/jp/oist/abcvlib/dreamerBridge/EyeCamera.kt b/apps/dreamerBridge/src/main/java/jp/oist/abcvlib/dreamerBridge/EyeCamera.kt
+new file mode 100644
+index 0000000..091407f
+--- /dev/null
++++ b/apps/dreamerBridge/src/main/java/jp/oist/abcvlib/dreamerBridge/EyeCamera.kt
+@@ -0,0 +1,160 @@
++package jp.oist.abcvlib.dreamerBridge
++
++import android.content.Context
++import android.util.Size
++import androidx.camera.core.CameraSelector
++import androidx.camera.core.ImageAnalysis
++import androidx.camera.core.ImageProxy
++import androidx.camera.core.resolutionselector.ResolutionSelector
++import androidx.camera.core.resolutionselector.ResolutionStrategy
++import androidx.camera.lifecycle.ProcessCameraProvider
++import androidx.core.content.ContextCompat
++import androidx.lifecycle.LifecycleOwner
++import java.util.concurrent.Executors
++
++/**
++ * The robot's eye: the newest front-camera frame as a small square RGB image,
++ * kept in Kotlin so the camera thread never enters Python (the same reason as
++ * SensorSnapshot).
++ *
++ * CameraX ImageAnalysis delivers RGBA frames (640x480 asked for, keep only the
++ * latest) on a thread of its own. Each frame is cut to its central square
++ * (the short side), turned upright by the frame's rotationDegrees and box
++ * filtered down to `size` x `size` (192 by default, the arena's render), then
++ * stored as row-major RGB bytes. Python (main.py camera_source, then
++ * numpy_vision.Eye in the dreamerv3 repo) reads the newest one each time its
++ * cam_every comes round and forms the foveated retina from it there; see
++ * docs/robot/CAMERA.md in the dreamerv3 repo.
++ *
++ * Not mirrored: the image is what a camera looking out of the screen sees
++ * (thing on the robot's left -> left of the image), as the simulated eye
++ * camera renders it. `mirror` flips it, should a phone need it.
++ */
++object EyeCamera : ImageAnalysis.Analyzer {
++
++    @Volatile private var frame = ByteArray(0)
++    @Volatile private var count = 0L
++    @Volatile private var takenNs = 0L
++    @Volatile private var analyzeMs = 0.0
++    @Volatile private var srcWidth = 0
++    @Volatile private var srcHeight = 0
++    @Volatile private var rotation = 0
++    @Volatile private var started = false
++    @Volatile private var error = ""
++
++    private var size = 192
++    private var mirror = false
++    private val executor = Executors.newSingleThreadExecutor { r ->
++        Thread(r, "eyeCamera").apply { priority = Thread.NORM_PRIORITY - 1 }
++    }
++
++    /** Frames stored so far; a new value means a new frame. */
++    @JvmStatic fun frameCount(): Long = count
++
++    /** The newest frame, size*size*3 RGB bytes (empty before the first). */
++    @JvmStatic fun latest(): ByteArray = frame
++
++    /** Milliseconds since the newest frame reached this class (-1: none). */
++    @JvmStatic fun ageMs(): Double =
++        if (count == 0L) -1.0 else (System.nanoTime() - takenNs) / 1e6
++
++    @JvmStatic fun isStarted(): Boolean = started
++
++    /** For the log: source size, rotation, conversion time, any error. */
++    @JvmStatic fun info(): String =
++        "{\"width\": $srcWidth, \"height\": $srcHeight, \"rotation\": $rotation, " +
++            "\"size\": $size, \"frames\": $count, \"analyze_ms\": " +
++            "%.2f, \"error\": \"%s\"}".format(analyzeMs, error.replace("\"", "'"))
++
++    /** Bind the front (or back) camera to `owner`'s lifecycle. Main thread. */
++    fun start(context: Context, owner: LifecycleOwner, size: Int,
++              front: Boolean = true, mirror: Boolean = false) {
++        if (started) return
++        started = true
++        this.size = size
++        this.mirror = mirror
++        val future = ProcessCameraProvider.getInstance(context)
++        future.addListener({
++            try {
++                val provider = future.get()
++                val analysis = ImageAnalysis.Builder()
++                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
++                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
++                    .setResolutionSelector(
++                        ResolutionSelector.Builder().setResolutionStrategy(
++                            ResolutionStrategy(
++                                Size(640, 480),
++                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
++                            )
++                        ).build()
++                    )
++                    .build()
++                analysis.setAnalyzer(executor, this)
++                val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA
++                               else CameraSelector.DEFAULT_BACK_CAMERA
++                provider.bindToLifecycle(owner, selector, analysis)
++            } catch (e: Exception) {
++                error = e.toString()
++                started = false
++            }
++        }, ContextCompat.getMainExecutor(context))
++    }
++
++    override fun analyze(image: ImageProxy) {
++        val t0 = System.nanoTime()
++        try {
++            val plane = image.planes[0]
++            val buf = plane.buffer
++            val rowStride = plane.rowStride
++            val px = plane.pixelStride
++            val w = image.width
++            val h = image.height
++            val rot = image.imageInfo.rotationDegrees
++            val side = minOf(w, h)
++            val x0 = (w - side) / 2
++            val y0 = (h - side) / 2
++            val n = size
++            // Output pixel i covers source pixels [edge[i], edge[i+1]) of the
++            // upright square, on both axes: an exact box filter, no aliasing.
++            val edge = IntArray(n + 1) { it * side / n }
++            val out = ByteArray(n * n * 3)
++            for (oy in 0 until n) {
++                for (ox in 0 until n) {
++                    var r = 0; var g = 0; var b = 0; var cnt = 0
++                    for (v in edge[oy] until edge[oy + 1]) {
++                        for (u in edge[ox] until edge[ox + 1]) {
++                            // Upright (u right, v down) -> sensor (sx, sy):
++                            // the sensor image turned clockwise by rot is upright.
++                            val sx: Int; val sy: Int
++                            when (rot) {
++                                90 -> { sx = v; sy = side - 1 - u }
++                                180 -> { sx = side - 1 - u; sy = side - 1 - v }
++                                270 -> { sx = side - 1 - v; sy = u }
++                                else -> { sx = u; sy = v }
++                            }
++                            val i = (y0 + sy) * rowStride + (x0 + sx) * px
++                            r += buf.get(i).toInt() and 0xff
++                            g += buf.get(i + 1).toInt() and 0xff
++                            b += buf.get(i + 2).toInt() and 0xff
++                            cnt++
++                        }
++                    }
++                    val col = if (mirror) n - 1 - ox else ox
++                    val o = (oy * n + col) * 3
++                    out[o] = (r / cnt).toByte()
++                    out[o + 1] = (g / cnt).toByte()
++                    out[o + 2] = (b / cnt).toByte()
++                }
++            }
++            srcWidth = w; srcHeight = h; rotation = rot
++            frame = out
++            takenNs = t0
++            count += 1
++        } catch (e: Exception) {
++            error = e.toString()
++        } finally {
++            analyzeMs = (System.nanoTime() - t0) / 1e6
++            image.close()
++        }
++    }
++}
+diff --git a/apps/dreamerBridge/src/main/java/jp/oist/abcvlib/dreamerBridge/MainActivity.kt b/apps/dreamerBridge/src/main/java/jp/oist/abcvlib/dreamerBridge/MainActivity.kt
+index eb88766..7da5dbe 100644
+--- a/apps/dreamerBridge/src/main/java/jp/oist/abcvlib/dreamerBridge/MainActivity.kt
++++ b/apps/dreamerBridge/src/main/java/jp/oist/abcvlib/dreamerBridge/MainActivity.kt
+@@ -1,11 +1,15 @@
+ package jp.oist.abcvlib.dreamerBridge
+ 
++import android.Manifest
+ import android.content.Context
++import android.content.pm.PackageManager
+ import android.net.wifi.WifiManager
+ import android.content.Intent
+ import android.os.Bundle
+ import android.os.Process
+ import androidx.activity.addCallback
++import androidx.core.app.ActivityCompat
++import androidx.core.content.ContextCompat
+ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+ import androidx.core.view.WindowInsetsControllerCompat
+@@ -146,8 +150,30 @@ open class MainActivity : AbcvlibActivity(), SerialReadyListener {
+         super.onSerialReady(usbSerial)
+     }
+ 
++    /**
++     * Start the robot's eye (EyeCamera) at `size` px; called from Python
++     * (main.py setup_camera) when the trainer's hello or the policy asks for
++     * the camera. Without the CAMERA permission it asks for it and returns
++     * false; Python tries again at the next connection. Granting it once
++     * (or `adb shell pm grant jp.oist.abcvlib.dreamerBridge
++     * android.permission.CAMERA`) is enough.
++     */
++    fun startEyeCamera(size: Int, front: Boolean, mirror: Boolean): Boolean {
++        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
++            != PackageManager.PERMISSION_GRANTED) {
++            runOnUiThread {
++                ActivityCompat.requestPermissions(
++                    this, arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
++            }
++            return false
++        }
++        runOnUiThread { EyeCamera.start(this, this, size, front, mirror) }
++        return true
++    }
++
+     companion object {
+         const val EXTRA_POLICY = "jp.oist.abcvlib.dreamerBridge.POLICY"
+         const val EXTRA_EVAL = "jp.oist.abcvlib.dreamerBridge.EVAL"
++        const val REQUEST_CAMERA = 7301
+     }
+ }
+diff --git a/apps/dreamerBridge/src/main/python/main.py b/apps/dreamerBridge/src/main/python/main.py
+index 12fe79e..2debd5a 100644
+--- a/apps/dreamerBridge/src/main/python/main.py
++++ b/apps/dreamerBridge/src/main/python/main.py
+@@ -26,8 +26,12 @@ The trainer is `embodied/envs/robot.py` in the dreamerv3 repo, and
+ for testing the computer side on its own.
+ 
+ Wire format, both directions: a 4-byte big-endian header length, a UTF-8 JSON
+-header, then `blob_len` bytes of binary payload. The blob is unused while the
+-observation is proprio only; it is where camera frames go.
++header, then `blob_len` bytes of binary payload. With the camera on (the
++trainer's hello carries `camera`, or the policy's manifest does) each obs
++frame's blob is the retina image the policy saw, 48x48x3 RGB bytes, beside
++its gaze in the header: EyeCamera.kt keeps the newest front-camera frame,
++numpy_vision.Eye forms the foveated retina from it here (docs/robot/CAMERA.md
++in the dreamerv3 repo).
+ 
+ The trainer address defaults to `config.json` at the repository root (copy
+ `config.template.json`), compiled into `BuildConfig.IP`/`PORT`. A
+@@ -59,7 +63,7 @@ from jp.oist.abcvlib.core.inputs.phone import (
+     OrientationData, OrientationDataSubscriber)
+ from jp.oist.abcvlib.util import (
+     ControlLatencyTrace, SensorLatencyTrace, SerialCommManager)
+-from jp.oist.abcvlib.dreamerBridge import SensorSnapshot
++from jp.oist.abcvlib.dreamerBridge import EyeCamera, SensorSnapshot
+ 
+ import bridge_link
+ from command import CommandSource
+@@ -406,6 +410,7 @@ def setup():
+         runner = PolicyRunner(boot_policy())
+     print('dreamerBridge: onboard policy %s' % (
+         'ready (%s)' % runner.stamp if runner.ready else 'absent'))
++    setup_camera(policy_camera())
+     if runner.ready:
+         # Which stage dominates is a property of this phone, not of the port.
+         print('dreamerBridge: policy timing  %s' % runner.benchmark())
+@@ -456,6 +461,69 @@ def setup():
+         settings['ip'], settings['port']))
+ 
+ 
++# --- the camera (docs/robot/CAMERA.md in the dreamerv3 repo) ---------------
++
++camera_started = False
++# trainer.json overrides: camera_front (default true: the screen side, which
++# looks forward out of the robot's face) and camera_mirror (default false).
++
++
++def camera_source():
++    """numpy_vision.Eye's frame source: the newest EyeCamera frame as
++    (frame_id, RGB bytes, monotonic time it arrived), or None before the
++    first. The bytes are fetched only when the frame is new."""
++    n = EyeCamera.frameCount()
++    if n <= 0:
++        return None
++    eye = runner.eye if runner is not None else None
++    if eye is not None and n == eye.frame_id:
++        return (n, None)
++    data = EyeCamera.latest()
++    try:
++        data = memoryview(data)   # Chaquopy primitive arrays: buffer protocol
++    except TypeError:
++        data = bytes(data)
++    return (n, data, time.monotonic() - EyeCamera.ageMs() / 1e3)
++
++
++def policy_camera():
++    """The camera block of the installed policy's manifest, if any."""
++    if runner is None or not runner.ready:
++        return None
++    return runner.policy.meta.get('camera')
++
++
++def setup_camera(cam):
++    """Give the runner an eye fed by EyeCamera, and start the camera, when
++    the trainer (hello 'camera') or the policy (meta 'camera') wants one."""
++    global camera_started
++    if not cam or runner is None:
++        return
++    if runner.eye is None or runner.eye.retina.out != int(cam['eye']):
++        from numpy_vision import Eye
++        runner.eye = Eye(**cam)
++    runner.eye.source = camera_source
++    if not camera_started:
++        settings = trainer_settings()
++        camera_started = bool(context.startEyeCamera(
++            int(cam['render']), bool(settings.get('camera_front', True)),
++            bool(settings.get('camera_mirror', False))))
++        print('dreamerBridge: camera %s (%s)' % (
++            'starting' if camera_started else 'needs the CAMERA permission',
++            EyeCamera.info()))
++
++
++def eye_payload(obs=None, gaze_act=None, now=None):
++    """(header fields, blob) carrying this step's retina image; `obs` from
++    runner.act, or None to take it from the eye now (trainer drives)."""
++    eye = runner.eye if runner is not None else None
++    if eye is None:
++        return {}, b''
++    if obs is None:
++        obs = eye.observe()
++    return bridge_link.eye_frame(obs, gaze_act, eye.frame_t, now)
++
++
+ def setup_player(PolicyRunner):
+     """Load the chosen policy and its settings; no trainer will connect."""
+     global runner, player, onboard, max_hz, cmd_scale, pace
+@@ -777,8 +845,12 @@ def loop():
+                 stop_wheels()
+                 step = 0
+                 end_episode()
++                if runner is not None and runner.eye is not None:
++                    runner.eye.reset()
+             else:
+                 policy_drive(act['left'], act['right'])
++                if runner is not None and runner.eye is not None:
++                    runner.eye.move(act.get('gaze'))
+             last_act = time.monotonic()
+         elif time.monotonic() - last_act > ACTION_TIMEOUT:
+             # The trainer has gone quiet. Coast rather than keep driving.
+@@ -787,6 +859,7 @@ def loop():
+         before_write = time.monotonic()
+         snap, snap_stamp, snap_age = sample()
+         cmd = commands.tick()
++        eye, eye_blob = eye_payload(now=before_write)
+         write(dict(type='obs', step=step, t=time.time(),
+                    cmd=cmd, cmd_src=commands.source,
+                    # True when this tick applied a new action rather than
+@@ -795,8 +868,9 @@ def loop():
+                    wait_ms=(after_read - before_read) * 1e3,
+                    work_ms=(before_write - after_read) * 1e3,
+                    drive_ms=drive_ms,
+-                   sensors=snap,
+-                   **latency_block(before_write, snap_stamp, snap_age)))
++                   sensors=snap, **eye,
++                   **latency_block(before_write, snap_stamp, snap_age)),
++              eye_blob)
+         step += 1
+     except Exception as e:
+         print('dreamerBridge: lost the trainer at step %d: %s' % (step, e))
+@@ -1045,6 +1119,7 @@ def loop_onboard():
+     applied = time.monotonic()
+     last_act = applied
+     seq += 1
++    eye, eye_blob = eye_payload(obs, runner.gaze_act, tick)
+ 
+     write(dict(type='obs', step=step, seq=seq, t=time.time(), fresh=True,
+                pace=pace, cycle_ms=cycle_ms, lead_ms=wake_lead_ms,
+@@ -1069,8 +1144,8 @@ def loop_onboard():
+                policy_stamp=runner.stamp,
+                weights_installed=weights_installed,
+                build_ms=receiver.last_build_ms if receiver else 0.0,
+-               sensors=snap,
+-               **latency_block(tick, snap_stamp, snap_age)))
++               sensors=snap, **eye,
++               **latency_block(tick, snap_stamp, snap_age)), eye_blob)
+     step += 1
+     if restart_asked.is_set():
+         send_restart()
+@@ -1115,12 +1190,13 @@ def loop_trainer_serial():
+     snap, snap_stamp, snap_age = sample()
+     seq += 1
+     cmd = commands.tick()
++    eye, eye_blob = eye_payload(now=tick)
+     write(dict(type='obs', step=step, seq=seq, t=time.time(), fresh=True,
+                pace=pace, cycle_ms=cycle_ms, cmd=cmd, cmd_src=commands.source,
+                serial_wait_ms=serial_wait_ms,
+                wait_ms=last_wait_ms, work_ms=last_work_ms,
+-               drive_ms=drive_ms, sensors=snap,
+-               **latency_block(tick, snap_stamp, snap_age)))
++               drive_ms=drive_ms, sensors=snap, **eye,
++               **latency_block(tick, snap_stamp, snap_age)), eye_blob)
+     step += 1
+ 
+     # Wait for the action to this observation. A trainer that echoes `seq`
+@@ -1160,8 +1236,12 @@ def loop_trainer_serial():
+             stop_wheels()
+             step = 0
+             end_episode()
++            if runner is not None and runner.eye is not None:
++                runner.eye.reset()
+         else:
+             policy_drive(act['left'], act['right'])
++            if runner is not None and runner.eye is not None:
++                runner.eye.move(act.get('gaze'))
+     elif time.monotonic() - last_act > ACTION_TIMEOUT:
+         # The trainer has gone quiet. Coast rather than keep driving.
+         stop_wheels()
+@@ -1197,6 +1277,7 @@ def drain_control():
+         if kind == 'weights_ready':
+             stamp = header.get('stamp')
+             runner.install(payload, stamp)
++            setup_camera(policy_camera())
+             weights_installed += 1
+             history.weights(stamp)
+             hold_weights = False
+@@ -1604,6 +1685,7 @@ def connect():
+         if pace not in ('serial', 'clock'):
+             raise ValueError('Unknown pacing %r' % pace)
+         onboard = bool(hello.get('onboard', False)) and runner.ready
++        setup_camera(hello.get('camera') or policy_camera())
+         if onboard:
+             standalone = True
+             runner.reset()

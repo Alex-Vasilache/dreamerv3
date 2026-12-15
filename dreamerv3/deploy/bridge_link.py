@@ -277,3 +277,30 @@ def parse(buffer):
   blob = bytes(buffer[4 + length:total]) if blob_len else b''
   del buffer[:total]
   return header, blob
+
+
+# --- camera: the retina image rides as an obs frame's blob ------------------
+#
+# docs/robot/CAMERA.md. Upstream (phone -> trainer) obs frames used to carry
+# no blob; with the camera on they carry the retina image the policy saw,
+# raw row-major RGB uint8 (48 x 48 x 3 = 6912 bytes), with its shape in the
+# header ('eye') beside the gaze it was taken at ('gaze'), the gaze action
+# the phone's policy chose ('gaze_act', onboard) and how old the camera frame
+# was ('eye_age_ms'). embodied/envs/robot.py:_take_eye is the reader.
+
+
+def eye_frame(obs, gaze_act=None, frame_t=None, now=None):
+  """(header fields, blob) for one step's eye. `obs` is what
+  PolicyRunner.observe / numpy_vision.Eye.observe returned (needs 'eye' and
+  'gaze_pos'; anything else is ignored); `frame_t` the monotonic time the camera
+  frame was taken, `now` this step's."""
+  img = obs.get('eye')
+  if img is None:
+    return {}, b''
+  fields = dict(eye=list(img.shape),
+                gaze=[float(g) for g in obs['gaze_pos']])
+  if gaze_act is not None:
+    fields['gaze_act'] = [float(g) for g in gaze_act]
+  if frame_t is not None and now is not None:
+    fields['eye_age_ms'] = round((now - frame_t) * 1e3, 1)
+  return fields, img.tobytes()

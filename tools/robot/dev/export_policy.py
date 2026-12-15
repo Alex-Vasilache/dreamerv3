@@ -87,19 +87,35 @@ def flatten(tree, prefix=''):
   return out
 
 
+def load_config(names, run_config='', flags=()):
+  """The config the policy was trained with: a run's config.yaml, or the
+  named blocks plus dotted flags, with main.py's robot_timing applied (it
+  derives agent.horizon from env.robot.hz, which the HRL reach test reads)."""
+  import dreamerv3.main as main_mod
+  if run_config:
+    data = yaml.YAML(typ='safe').load(elements.Path(run_config).read())
+    return elements.Config(data)
+  configs = yaml.YAML(typ='safe').load(
+      elements.Path(main_mod.folder / 'configs.yaml').read())
+  config = elements.Config(configs['defaults'])
+  for name in names:
+    config = config.update(configs[name])
+  if flags:
+    config = elements.Flags(config).parse(list(flags))
+  return main_mod.robot_timing(config)
+
+
 def main():
   ap = argparse.ArgumentParser()
   ap.add_argument('--checkpoint', required=True)
   ap.add_argument('--out', required=True)
   ap.add_argument('--configs', nargs='+', default=['robot'])
-  args = ap.parse_args()
+  ap.add_argument('--run_config', default='',
+                  help="a run's logdir/config.yaml; overrides --configs (use "
+                       'it for HRL: the reach test needs the run\'s horizon)')
+  args, flags = ap.parse_known_args()
 
-  import dreamerv3.main as main_mod
-  configs = yaml.YAML(typ='safe').load(
-      elements.Path(main_mod.folder / 'configs.yaml').read())
-  config = elements.Config(configs['defaults'])
-  for name in args.configs:
-    config = config.update(configs[name])
+  config = load_config(args.configs, args.run_config, flags)
 
   raw = load_params(args.checkpoint)
   params = flatten(raw) if not _is_flat(raw) else dict(raw)
@@ -109,7 +125,8 @@ def main():
   out.parent.mkdir(parents=True, exist_ok=True)
   out.write_bytes(blob)
 
-  keep = exportlib.filter_params(params)
+  keep = exportlib.filter_params(
+      params, hrl=bool(config.agent.get('use_hrl', False)))
   total = sum(v.size for v in keep.values())
   print(f'wrote {out}  ({out.stat().st_size / 1e6:.2f} MB, '
         f'{total:,} params, {len(keep)} arrays)')

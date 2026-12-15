@@ -24,8 +24,16 @@ DROP_PREFIXES = ('dyn/prior', 'dyn/priorlogit')
 # cval/ is the fear critic (agent.fear; the threat critic of emotion v2), cst/
 # its cost head, and retnorm/ cretnorm/ the two critics' return scales (two
 # scalars each), when the run has them.
+# mgr_extr_val/ (+ its valnorm) is the HRL agent's life-scale critic, the
+# value the feelings readout uses under HRL (emotion.EmotionFeelings, as
+# Agent.policy's log/nm_value).
 EMOTION_PREFIXES = ('dyn/prior', 'val/', 'rew/', 'cval/', 'cst/', 'retnorm/',
-                    'cretnorm/')
+                    'cretnorm/', 'mgr_extr_val/', 'mgr_extr_valnorm/')
+# HRL (agent.use_hrl): the manager head, the goal decoder (with its VQ
+# codebook), the reach test's running ceiling and the worker critic the
+# 'done' reach test asks. 'pol/' is then the worker. The online learner
+# publishes all of these (Agent.policy_keys), so the push path has them.
+HRL_PREFIXES = ('manager_pol/', 'goal_dec/', 'goal_reach/', 'wkr_goal_val/')
 
 
 # dtype='int8': kernels of at least this many entries go as int8 codes with
@@ -49,17 +57,21 @@ def quantize_int8(v):
   """
   v = np.asarray(v, np.float32)
   amax = np.abs(v).max(axis=-2, keepdims=True)
-  scale = (np.maximum(amax, 1e-12) / 127.0).astype(np.float16)
+  # Floored at float16's smallest subnormal: an all-zero column (a head
+  # initialised with outscale 0, e.g. a young critic) otherwise got scale 0
+  # and 0/0 codes. Columns above ~7.6e-6 are unaffected.
+  scale = np.maximum(np.maximum(amax, 1e-12) / 127.0, 6e-8).astype(np.float16)
   codes = np.clip(np.round(v / scale.astype(np.float32)), -127, 127)
   return codes.astype(np.int8), scale
 
 
-def filter_params(params, dtype='float32', emotion=False):
+def filter_params(params, dtype='float32', emotion=False, hrl=False):
   """The acting params, as `dtype`. For 'int8' a quantized kernel `k` is
   stored as int8 codes under `k` and its scales under `k + SCALE_SUFFIX`."""
   keep = {}
   for k, v in params.items():
     wanted = k.startswith(KEEP_PREFIXES) and not k.startswith(DROP_PREFIXES)
+    wanted = wanted or (hrl and k.startswith(HRL_PREFIXES))
     if not (wanted or (emotion and k.startswith(EMOTION_PREFIXES))):
       continue
     v = np.asarray(v, np.float32)
@@ -87,7 +99,148 @@ def veckeys(config):
     keys.append('command')
   if float(config.env.robot.get('pos_tau', 0.0)):
     keys.append('position')
+  if bool(config.env.robot.get('camera', False)):
+    keys.append('gaze_pos')   # where the eye looks, beside the image (CAMERA.md)
   return keys
+
+
+def camera_meta(config, params):
+  """meta['cnn'] and meta['camera'] for a policy with the phone camera
+  (env.robot.camera; numpy_vision.py, docs/robot/CAMERA.md), or {}."""
+  if 'enc/cnn0/kernel' not in params:
+    return {}
+  r, enc = config.env.robot, config.agent.enc.simple
+  n = 0
+  while f'enc/cnn{n}/kernel' in params:
+    n += 1
+  from dreamerv3.deploy.numpy_vision import camera_settings
+  return dict(
+      cnn=dict(keys=['eye'], layers=n, strided=bool(enc.strided),
+               outer=bool(enc.outer), act=str(enc.act), norm=str(enc.norm)),
+      camera=camera_settings(
+          r.cam_eye, r.cam_fovea, r.cam_reach, r.cam_mode, r.cam_render,
+          r.cam_every, r.cam_gaze, r.cam_gaze_scale, r.cam_gaze_tau_s, r.hz))
+
+
+def hrl_unsupported(config):
+  """Why the numpy policy cannot run this HRL agent, or '' if it can.
+
+  The numpy port (numpy_policy.NumpyPolicy, meta['hrl']) covers the acting
+  path of the Director arms we deploy: a 'onehot' manager, the Director or
+  the VQ/SOM goal decoder without the Lipschitz layers, fixed-K or variable
+  holds (with a pinned or a sampled duration), the cos / mse / done reach
+  tests, and the HiTS countdown input. Anything else is refused here, so
+  main.py keeps acting from the trainer rather than run a wrong policy.
+  """
+  a = config.agent
+  if not bool(a.get('use_hrl', False)):
+    return 'not an HRL agent'
+  g = lambda k, d=None: a.get(k, d)
+  vq = dict(g('goal_vq', {}) or {})
+  if bool(g('mgr_cond_goalcode', False)) or bool(g('goal_soft_reuse_adapt', False)):
+    return 'manager conditioned on the previous code (mgr_cond_goalcode)'
+  if str(g('worker_goal_input', 'decoded')) != 'decoded':
+    return 'worker_goal_input=%s' % g('worker_goal_input')
+  if int(g('goal_mask_groups', 0) or 0):
+    return 'goal masking (goal_mask_groups)'
+  if float(g('mgr_ucb_c', 0.0) or 0.0) > 0:
+    return 'selection-time UCB (mgr_ucb_c)'
+  if float(g('mgr_explore_eps', 0.0) or 0.0) > 0:
+    return 'eps-greedy code jumps (mgr_explore_eps)'
+  if str(a.manager_policy.get('output', 'onehot')) != 'onehot':
+    return 'manager output %s' % a.manager_policy.get('output')
+  impl = str(g('goal_ae_impl', 'director'))
+  if impl == 'vq':
+    if bool(vq.get('lip', False)):
+      return 'Lipschitz goal autoencoder (goal_vq.lip)'
+    if bool(vq.get('mgr_ring', False)) and not bool(g('variable_goal_length')):
+      return 'ring manager head (goal_vq.mgr_ring)'
+    dec = a.goal_vq_dec
+  elif impl == 'director':
+    dec = a.goal_dec
+    if str(dec.get('output', 'mse')) != 'mse':
+      return 'goal_dec output %s' % dec.get('output')
+  else:
+    return 'goal_ae_impl=%s' % impl
+  if str(dec.get('norm', 'none')) not in ('none', 'rms'):
+    return 'goal decoder norm %s' % dec.get('norm')
+  for name, head in (('policy', a.policy), ('manager_policy', a.manager_policy),
+                     ('value', a.value), ('goal decoder', dec)):
+    if str(head.get('act', 'silu')) not in ('silu', 'relu'):
+      return '%s act %s' % (name, head.get('act'))
+    if name != 'goal decoder' and str(head.get('norm', 'rms')) != 'rms':
+      return '%s norm %s' % (name, head.get('norm'))
+  if float(g('goal_reach_frac', 0.0) or 0.0) != 0.0:
+    if str(g('goal_reach_mode', 'cos')) == 'done' and str(
+        a.valnorm.get('impl', 'none')) != 'none':
+      return 'reach test done with valnorm %s' % a.valnorm.get('impl')
+  return ''
+
+
+def build_hrl_meta(config, params):
+  """meta['hrl']: what NumpyPolicy needs to run the manager and the worker."""
+  why = hrl_unsupported(config)
+  if why:
+    raise NotImplementedError('numpy HRL policy: unsupported: ' + why)
+  a = config.agent
+
+  def count(fmt):
+    n = 0
+    while fmt.format(i=n) in params:
+      n += 1
+    return n
+
+  L, C = (int(x) for x in a.skill_shape)
+  variable = bool(a.get('variable_goal_length', False))
+  dur_fixed = int(a.get('goal_duration_fixed', 0) or 0)
+  dur_min = int(a.get('goal_duration_min', 1))
+  dur_max = int(a.get('goal_duration_max', 16))
+  K = max(1, int(a.manager_sample_freq))
+  frac = float(a.get('goal_reach_frac', 0.0) or 0.0)
+  reach = str(a.get('goal_reach_mode', 'cos')) if (variable and frac != 0.0) else ''
+  impl = str(a.get('goal_ae_impl', 'director'))
+  dec = a.goal_vq_dec if impl == 'vq' else a.goal_dec
+  # HiTS countdown budget (ManagerMixin._countdown_budget).
+  budget = (float(dur_fixed) if dur_fixed > 0 else float(dur_max)) \
+      if variable else float(K)
+  meta = dict(
+      skill_shape=[L, C],
+      variable=variable,
+      K=K,
+      dur_fixed=dur_fixed,
+      dur_min=dur_min,
+      timed=bool(a.get('worker_timed_goals', False)),
+      budget=budget,
+      reach_mode=reach,
+      reach_frac=frac,
+      reach_mse_mult=float(a.get('goal_reach_mse_mult', 2.0)),
+      done_margin=float(a.get('goal_reach_done_margin', 0.0)),
+      # The critic's discount, as _goal_reached takes it.
+      gamma=1.0 - 1.0 / float(a.horizon),
+      mgr_layers=count('manager_pol/mlp/linear{i}/kernel'),
+      mgr_act=str(a.manager_policy.get('act', 'silu')),
+      mgr_unimix=float(a.manager_policy.get('unimix', 0.0)),
+      mgr_dict='manager_pol/head/skill/logits/kernel' in params,
+      goal_dec=dict(
+          kind=impl,
+          layers=count('goal_dec/mlp/linear{i}/kernel'),
+          norm=str(dec.get('norm', 'none')),
+          act=str(dec.get('act', 'silu'))),
+      val_layers=count('wkr_goal_val/mlp/linear{i}/kernel'),
+      val_act=str(a.value.get('act', 'silu')),
+  )
+  need = ['manager_pol/mlp/linear0/kernel', 'goal_dec/mlp/linear0/kernel']
+  if reach in ('cos', 'done'):
+    need.append('goal_reach/ceil/value')
+  if reach == 'mse':
+    need.append('goal_reach/mse/value')
+  if reach == 'done':
+    need.append('wkr_goal_val/mlp/linear0/kernel')
+  missing = [k for k in need if k not in params]
+  if missing:
+    raise ValueError('HRL export: params lack %s (the published policy must '
+                     'carry Agent.policy_keys)' % missing)
+  return meta
 
 
 def build_meta(config, params):
@@ -154,6 +307,19 @@ def build_meta(config, params):
           ) if float(config.env.robot.get('pos_tau', 0.0)) else {}),
       ),
   )
+  # Camera: the conv encoder and the eye's settings, and the gaze head
+  # beside the wheels'. Absent without the camera, so the manifest and the
+  # signature of a proprio policy are unchanged.
+  meta.update(camera_meta(config, params))
+  heads = sorted({k.split('/')[2] for k in params
+                  if k.startswith('pol/head/') and k.endswith('/mean/kernel')})
+  if len(heads) > 1:
+    meta['act_keys'] = heads
+  if bool(config.agent.get('use_hrl', False)):
+    # The worker head (pol/) takes the goal after the features; the manager
+    # runs on its own (numpy_policy.NumpyPolicy._manager_step). Absent for a
+    # flat agent, so its manifest and signature are unchanged.
+    meta['hrl'] = build_hrl_meta(config, params)
   meta['signature'] = '|'.join(
       f'{k}={meta[k]}' for k in sorted(meta) if k != 'signature')
   return meta
@@ -170,7 +336,15 @@ def pack(config, params, dtype='float32', emotion=False):
 
 def pack_arrays(config, params, dtype='float32', emotion=False):
   """The arrays `pack` would send, and their meta, not yet encoded."""
-  keep = filter_params(params, dtype, emotion)
+  hrl = bool(config.agent.get('use_hrl', False))
+  if hrl and emotion and not any(k.startswith(('val/', 'mgr_extr_val/'))
+                                 for k in params):
+    # The phone's emotion models read a critic: val/ (flat) or, for the
+    # feelings readout under HRL, mgr_extr_val/. Without either the weights
+    # go without the emotion heads rather than with a manifest the phone's
+    # emotion model would fail on.
+    emotion = False
+  keep = filter_params(params, dtype, emotion, hrl)
   meta = build_meta(config, keep)
   if emotion:
     # The critic's discount, for the TD error: 1 - 1/horizon steps.
@@ -183,7 +357,13 @@ def pack_arrays(config, params, dtype='float32', emotion=False):
     meta['emotion'] = dict(
         gamma=1.0 - 1.0 / horizon,
         fear_weight=float(fear.get('weight', 0.0)),
-        ret_limit=float(config.agent.retnorm.get('limit', 1.0)))
+        ret_limit=float(config.agent.retnorm.get('limit', 1.0)),
+        # The feelings readout (emotion.EmotionFeelings): its TD discount
+        # and, under HRL, how to denormalise mgr_extr_val (Normalize.stats).
+        horizon=horizon,
+        valnorm={k: config.agent.valnorm.get(k, d) for k, d in (
+            ('impl', 'none'), ('rate', 0.01), ('limit', 1e-8),
+            ('debias', True))})
     meta['signature'] = '|'.join(
         f'{k}={meta[k]}' for k in sorted(meta) if k != 'signature')
   return keep, meta

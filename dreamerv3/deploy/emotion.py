@@ -747,3 +747,293 @@ class EmotionV2(Emotion):
         efference=float(eff_deter is not None), **self.empower_terms,
         **{f'arousal_{k}': float(plain[k]) for k in ('total', 'unexpected', 'kl')},
         **{f'arousal_{k}_eff': float(eff[k]) for k in ('total', 'unexpected', 'kl')})
+
+
+# -- feelings: the arena's readout (embodied/core/feelings.py, 2026-12-14) -----
+#
+# The sim arena's faces and voices come from embodied/core/feelings.py: RL
+# quantities -> four neuromodulator levels -> P, A, D (definitions there and
+# in docs/robot/AFFECT_PLAN.md). The phone cannot import embodied/, so the
+# readout is copied here line for line (FeelReadout = feelings.Feelings, with
+# its Running / Divisive / SIGMA0 / MIX); embodied/tests/test_feelings_phone.py
+# feeds both the same recorded inputs and checks they agree. EmotionFeelings
+# computes the inputs from the phone's numpy world model each control step.
+
+import math as _math
+
+
+def _fsig(x):
+  return 1.0 / (1.0 + _math.exp(-x))
+
+
+class _FRunning:
+  """feelings.Running: fast-smoothed input, z-scored against slow running
+  statistics."""
+
+  def __init__(self, af, as_):
+    self.af, self.as_ = af, as_
+    self.x = None
+    self.mean, self.var = 0.0, 1.0
+    self.n = 0
+
+  def __call__(self, v):
+    v = float(v)
+    self.x = v if self.x is None else self.x + self.af * (v - self.x)
+    self.n += 1
+    a = max(self.as_, 1.0 / self.n)
+    d = self.x - self.mean
+    self.mean += a * d
+    self.var += a * (d * d - self.var)
+    return float(np.clip((self.x - self.mean) / _math.sqrt(self.var + 1e-8),
+                         -4, 4))
+
+
+class _FDivisive:
+  """feelings.Divisive: deviation from the slow baseline over sigma0 plus
+  the slow RMS of deviations, through tanh at gain `gain`."""
+
+  def __init__(self, as_, sigma0, gain=0.5):
+    self.as_, self.s0, self.gain = as_, float(sigma0), float(gain)
+    self.mean, self.var, self.n = None, 0.0, 0
+
+  def __call__(self, v):
+    v = float(v); self.n += 1
+    if self.mean is None: self.mean = v
+    a = max(self.as_, 1.0 / self.n)
+    d = v - self.mean
+    self.mean += a * d
+    self.var += a * (d * d - self.var)
+    return _math.tanh(self.gain * d / (self.s0 + _math.sqrt(self.var)))
+
+
+# feelings.SIGMA0 and feelings.MIX (rows P, A, D; columns DA, NA, 5-HT, ACh).
+FEEL_SIGMA0 = dict(dopamine=8e-4, noradrenaline=1.2, serotonin=3e-3,
+                   acetylcholine=0.17)
+FEEL_MIX = ((1.0, -0.3, 0.0, 0.0),
+            (0.0, 1.0, 0.0, 0.3),
+            (0.0, 0.0, 1.0, 0.0))
+
+
+class FeelReadout:
+  """feelings.Feelings, verbatim (same arguments, same step())."""
+
+  def __init__(self, hz=65.0, horizon=260, mood_s=2.0, slow_s=60.0,
+               eta=0.07, arousal='surprise', value_s=60.0, mix=None,
+               na_s=0.3, ht_norm_s=60.0, da_scale=0.0025, ach_s=1.0,
+               norm='divisive', sigma0=None, div_gain=0.5):
+    self.gamma = 1.0 - 1.0 / horizon
+    self.fade = _math.exp(-1.0 / (mood_s * hz))
+    self.eta = eta
+    self.da_scale = float(da_scale)
+    self.arousal_mode = arousal
+    self.mix = np.array(FEEL_MIX if mix is None else mix, np.float64)
+    self.vfade = _math.exp(-1.0 / (value_s * hz))
+    self.vslow = None
+    self.nfade = _math.exp(-1.0 / (na_s * hz))
+    self.unexp = None
+    self.afade = _math.exp(-1.0 / (ach_s * hz)) if ach_s else 0.0
+    self.ent = None
+    as_ = min(1.0, 1.0 / (slow_s * hz))
+    self.z = {k: _FRunning(1.0, as_) for k in (
+        'mood', 'arousal', 'threat', 'pain', 'expected', 'unexpected')}
+    self.z['vslow'] = _FRunning(1.0, min(1.0, 1.0 / (ht_norm_s * hz)))
+    self.norm = norm
+    s0 = dict(FEEL_SIGMA0, **(sigma0 or {}))
+    self.div = {k: _FDivisive(as_, s0[k], div_gain) for k in s0}
+    self.v_prev = None
+    self.mood = 0.0
+    self.ph = 0.0
+
+  def step(self, reward, value, surprise, prior_ent, threat=0.0, pain=0.0,
+           first=False, post_ent=0.0):
+    if first or self.v_prev is None:
+      delta = pleasure = 0.0
+      self.mood = 0.0
+    else:
+      delta = reward + self.gamma * value - self.v_prev
+      pleasure = reward + self.gamma * (value - self.v_prev)
+    self.v_prev = value
+    self.mood = self.fade * self.mood + (1 - self.fade) * delta
+    self.ph = self.eta * abs(delta) + (1 - self.eta) * self.ph
+    z = self.z
+    da = (_fsig(self.mood / self.da_scale) if self.da_scale
+          else _fsig(z['mood'](self.mood)))
+    u = surprise + post_ent - prior_ent   # CE - H[prior]
+    self.unexp = u if (first or self.unexp is None) else (
+        self.nfade * self.unexp + (1 - self.nfade) * u)
+    unexpected = z['unexpected'](self.unexp)
+    na = _fsig(unexpected if self.arousal_mode == 'surprise'
+               else z['arousal'](self.ph))
+    self.vslow = value if self.vslow is None else (
+        self.vfade * self.vslow + (1 - self.vfade) * value)
+    ht = _fsig(z['vslow'](self.vslow))
+    self.ent = prior_ent if (first or self.ent is None) else (
+        self.afade * self.ent + (1 - self.afade) * prior_ent)
+    ach = _fsig(z['expected'](self.ent))
+    if self.norm == 'divisive':
+      dv = self.div
+      da = 0.5 + 0.5 * dv['dopamine'](self.mood)
+      na = 0.5 + 0.5 * dv['noradrenaline'](self.unexp)
+      ht = 0.5 + 0.5 * dv['serotonin'](self.vslow)
+      ach = 0.5 + 0.5 * dv['acetylcholine'](self.ent)
+    c = 2 * np.array([da, na, ht, ach]) - 1
+    p, a, d = (float(x) for x in np.clip(self.mix @ c, -1, 1))
+    return dict(delta=delta, pleasure=pleasure, mood=self.mood,
+                dopamine=da, noradrenaline=na, serotonin=ht,
+                acetylcholine=ach, unexpected=unexpected, P=p, A=a, D=d,
+                face_v=p, face_a=float(np.clip(0.45 + 0.5 * a, 0, 1)),
+                face_d=d, face_p=0.0)
+
+
+# embodied/envs/arena.py VOICE_ID / voice_from_pad, for the face page's voice
+# (it computes the same from P, A, D; sent so logs and the page agree).
+VOICE_ID = ((-0.25, 0.35), (0.25, -0.35))
+
+
+def voice_from_pad(p, a, d, pain=0.0, who=None, loud='soft'):
+  """arena.voice_from_pad: (amp, f0, contour, tract). loud='gated' takes
+  the loudness of tools/voice_synth.py's 'gated' style (the arena videos'),
+  max(A, 0)^1.5 + 0.6 pain; 'soft' is arena.voice_from_pad's 0.3 + 0.55 A."""
+  amp = (max(a, 0.0) ** 1.5 + 0.6 * pain) if loud == 'gated' else (
+      0.3 + 0.55 * a + 0.6 * pain)
+  amp = float(np.clip(amp, 0, 1))
+  f0 = float(np.clip(0.8 * a - 0.4 * d + 0.5 * pain, -1, 1))
+  tract = float(np.clip(d, -1, 1))
+  if who is not None:
+    df, dt = VOICE_ID[int(who) % len(VOICE_ID)]
+    f0, tract = f0 + df, tract + dt
+  return [amp, f0, float(np.clip(p, -1, 1)), tract]
+
+
+def _unimix_logp(logit, unimix):
+  """log-probabilities of outs.Categorical(logit, unimix): softmax mixed
+  with the uniform, then log (exact, no epsilon)."""
+  logit = np.asarray(logit, np.float64)
+  p = softmax(logit, -1)
+  if unimix:
+    p = (1 - unimix) * p + unimix / p.shape[-1]
+  return np.log(p), p
+
+
+def _twohot_mean(logits, bins):
+  """outs.TwoHot.pred (its symmetric sum)."""
+  p = softmax(np.asarray(logits, np.float64), -1)
+  n = len(bins)
+  if n % 2 == 1:
+    m = (n - 1) // 2
+    return float(p[m] * bins[m] + ((p[:m] * bins[:m])[::-1]
+                                   + p[m + 1:] * bins[m + 1:]).sum())
+  h = n // 2
+  return float(((p[:h] * bins[:h])[::-1] + p[h:] * bins[h:]).sum())
+
+
+def _bins(n):
+  """heads.symexp_twohot's bins, odd or even n."""
+  if n % 2 == 1:
+    return _twohot_bins(n).astype(np.float64)
+  half = np.linspace(-20, 0, n // 2, dtype=np.float64)
+  half = np.sign(half) * (np.exp(np.abs(half)) - 1)
+  return np.concatenate([half, -half[::-1]], 0)
+
+
+class EmotionFeelings:
+  """The arena's feelings on the phone, every control step.
+
+  Inputs as Agent.policy computes them under agent.neuromod (dreamerv3/
+  agent.py, log/nm_*): surprise = KL(post || prior), prior_ent = H[prior],
+  post_ent = H[post] (unimix categoricals, summed over the latents), and the
+  value: the critic `val` for a flat agent; for HRL the manager's extrinsic
+  critic `mgr_extr_val`, denormalised by mgr_extr_valnorm (meta['emotion']
+  ['valnorm']). The readout's discount is the critic's (meta['emotion']
+  ['horizon'], else 1 / (1 - gamma)). Cost per step: the prior MLP and one
+  critic MLP (no rollouts); empowerment_slices is a no-op for the runner's
+  empowerment thread. `readout_kw` go to FeelReadout (e.g. sigma0, norm)."""
+
+  version = 'feelings'
+  has_threat = False   # the catch reflex needs EmotionV2
+  pain_w = 1.0
+
+  def __init__(self, policy, hz=65.0, **readout_kw):
+    self.hz = float(hz)
+    self.kw = dict(readout_kw)
+    self.empowerment = 0.0
+    self.set_policy(policy)
+    self.readout = FeelReadout(self.hz, self.horizon, **self.kw)
+    self.last = None
+
+  def set_policy(self, policy):
+    """New weights (a push); the readout's running statistics stay."""
+    w = policy.w
+    meta = policy.meta.get('emotion', {}) or {}
+    hrl = bool(policy.meta.get('hrl'))
+    order = ('mgr_extr_val', 'val') if hrl else ('val', 'mgr_extr_val')
+    critic = next((c for c in order if f'{c}/head/logits/kernel' in w), None)
+    missing = [k for k in ('dyn/priorlogit/kernel',) if k not in w]
+    if critic is None:
+      missing.append('val/ or mgr_extr_val/')
+    if missing:
+      raise ValueError(f'weights lack {missing}: export with emotion=True')
+    self.p, self.critic = policy, critic
+    if meta.get('horizon'):
+      self.horizon = float(meta['horizon'])
+    else:
+      self.horizon = 1.0 / (1.0 - float(meta.get('gamma', 1 - 1 / 130)))
+    self.bins = _bins(w[f'{critic}/head/logits/bias'].shape[-1])
+    self.voff, self.vscale = (self._valnorm(w, meta.get('valnorm') or {})
+                              if critic == 'mgr_extr_val' else (0.0, 1.0))
+
+  @staticmethod
+  def _valnorm(w, cfg):
+    """embodied.jax.Normalize.stats() of mgr_extr_valnorm: (offset, scale)."""
+    impl = cfg.get('impl', 'none')
+    if impl == 'none':
+      return 0.0, 1.0
+    g = lambda k: float(np.asarray(w.get(f'mgr_extr_valnorm/{k}/value', w.get(  # noqa: E731
+        f'mgr_extr_valnorm/{k}', 0.0)), np.float64))
+    rate, limit = float(cfg.get('rate', 0.01)), float(cfg.get('limit', 1e-8))
+    corr = 1.0 / max(rate, g('corr')) if cfg.get('debias', True) else 1.0
+    if impl == 'meanstd':
+      mean = g('mean') * corr
+      std = _math.sqrt(max(0.0, g('sqrs') * corr - mean ** 2))
+      return mean, max(limit, std)
+    if impl == 'perc':
+      lo, hi = g('lo') * corr, g('hi') * corr
+      return lo, max(limit, hi - lo)
+    raise ValueError('valnorm impl %s' % impl)
+
+  def prior_logit(self, deter):
+    return Emotion.prior_logit(self, deter)
+
+  def value(self, deter, stoch):
+    w, c = self.p.w, self.critic
+    x = np.concatenate([deter, stoch.reshape(*deter.shape[:-1], -1)], -1)
+    i = 0
+    while f'{c}/mlp/linear{i}/kernel' in w:
+      x = linear(x, w[f'{c}/mlp/linear{i}/kernel'], w[f'{c}/mlp/linear{i}/bias'])
+      x = silu(rms_norm(x, w[f'{c}/mlp/norm{i}/scale']))
+      i += 1
+    logits = linear(x, w[f'{c}/head/logits/kernel'], w[f'{c}/head/logits/bias'])
+    return _twohot_mean(logits, self.bins) * self.vscale + self.voff
+
+  def inputs(self, deter, post_logit, stoch):
+    """(surprise, prior_ent, post_ent, value), as log/nm_* in Agent.policy."""
+    unimix = self.p.meta['unimix']
+    lp, pp = _unimix_logp(self.prior_logit(np.asarray(deter, F32)), unimix)
+    lq, pq = _unimix_logp(np.asarray(post_logit).reshape(pp.shape), unimix)
+    surprise = float((pq * (lq - lp)).sum())
+    prior_ent = float(-(pp * lp).sum())
+    post_ent = float(-(pq * lq).sum())
+    return surprise, prior_ent, post_ent, float(self.value(deter, stoch))
+
+  def step(self, deter, post_logit, stoch, reward, is_first=False):
+    surprise, prior_ent, post_ent, value = self.inputs(deter, post_logit, stoch)
+    r = self.readout.step(float(reward), value, surprise, prior_ent,
+                          first=bool(is_first), post_ent=post_ent)
+    r.update(value=value, surprise=surprise, prior_ent=prior_ent,
+             post_ent=post_ent)
+    self.last = r
+    return r
+
+  def empowerment_slices(self, deter, stoch):
+    """No rollouts in this model (the runner's thread calls this)."""
+    yield 0.0

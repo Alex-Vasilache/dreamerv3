@@ -19,6 +19,12 @@ hello, and to its first weights), holding the wheels in between as the app
 does.
 
   .venv/bin/python tools/robot/dev/fake_onboard_phone.py --port 3000 --hz 50 --seconds 300
+
+Camera (docs/robot/CAMERA.md): when the trainer's hello carries `camera`
+(env.robot.camera), the fake phone renders a synthetic front-camera frame
+(a horizon that moves with the tilt, a drifting landmark, noise) at
+--cam_fps, forms the retina with deploy/numpy_vision.Eye exactly as the app
+does, and ships it as each obs frame's blob.
 """
 
 import argparse
@@ -39,6 +45,7 @@ sys.path.insert(0, str(ROOT / 'dreamerv3' / 'deploy'))
 
 from dreamerv3.deploy import bridge_link  # noqa: E402
 from dreamerv3.deploy.policy_runner import PolicyRunner  # noqa: E402
+from dreamerv3.deploy.numpy_vision import Eye  # noqa: E402
 
 PROTOCOL = 3
 
@@ -141,6 +148,38 @@ class Commands:
     return list(self.cmd)
 
 
+class Camera:
+  """A synthetic front camera running on its own clock: the newest frame
+  as (frame_id, frame, taken), as the app's EyeCamera.latest() gives it."""
+
+  def __init__(self, body, size, fps):
+    self.body, self.size, self.period = body, int(size), 1.0 / float(fps)
+    self.t0 = time.monotonic()
+    self.cache = (None, None, None)
+    y, x = np.mgrid[0:self.size, 0:self.size].astype(np.float32)
+    self.x, self.y = x / self.size, y / self.size
+    self.rng = np.random.default_rng(0)
+
+  def __call__(self):
+    now = time.monotonic()
+    fid = int((now - self.t0) / self.period)
+    if fid != self.cache[0]:
+      self.cache = (fid, self.render(fid), now)
+    return self.cache
+
+  def render(self, fid):
+    # Leaning forward (theta > 0) tips the camera down: the horizon rises.
+    horizon = 0.45 - 2.0 * self.body.theta
+    floor = (self.y > horizon).astype(np.float32)
+    cx = 0.5 + 0.35 * np.sin(0.05 * fid)
+    mark = (((self.x - cx) ** 2 + (self.y - horizon - 0.15) ** 2)
+            < 0.004).astype(np.float32)
+    img = np.stack([150 - 60 * floor + 100 * mark, 170 - 40 * floor,
+                    210 - 120 * floor - 100 * mark], -1)
+    img += self.rng.normal(0, 6, img.shape)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
 def pct(values, q):
   return float(np.percentile(values, q)) if len(values) else float('nan')
 
@@ -158,6 +197,8 @@ def main(argv=None):
                       help='do not offer weight streams (an older app)')
   parser.add_argument('--wports', default='',
                       help='comma-separated stream ports, as trainer.json wports')
+  parser.add_argument('--cam_fps', type=float, default=30.0,
+                      help='synthetic camera rate, when the trainer asks for it')
   args = parser.parse_args(argv)
 
   directory = tempfile.mkdtemp(prefix='fake_phone_weights_')
@@ -167,6 +208,13 @@ def main(argv=None):
   period = 1.0 / args.hz
   sock, receiver, onboard, hello = connect(args, runner, directory)
   hold = bool(hello.get('hold'))
+  # The camera, if the trainer asks for it: our own Eye while the trainer
+  # drives; the runner's (from its manifest) once it holds a camera policy.
+  cam = hello.get('camera')
+  camera = Camera(body, cam['render'], args.cam_fps) if cam else None
+  if cam:
+    runner.eye = Eye(source=camera, **cam)
+  eye_ms = []
   restarts = []        # [asked, new hello, first weights], monotonic s
   last_restart = time.monotonic()
 
@@ -217,19 +265,25 @@ def main(argv=None):
     if onboard:
       snap = body.sensors()
       cmd = commands.tick()
-      _, act = runner.act(snap, cmd)
+      obs, act = runner.act(snap, cmd)
       if hold:
         act = [0.0, 0.0]
       body.step(act[0], act[1])
       applied = time.monotonic()
       seq += 1
+      eye, blob = (bridge_link.eye_frame(
+          obs, runner.gaze_act, runner.eye.frame_t, tick)
+          if runner.eye is not None else ({}, b''))
+      conv = getattr(runner.policy, '_conv', None)
+      if conv is not None and conv.fresh:
+        eye_ms.append(conv.last_ms)
       write(sock, dict(type='obs', step=seq, seq=seq, t=time.time(), fresh=True,
                        pace='clock', act=act, is_first=runner.was_first,
                        cmd=cmd, cmd_src='auto',
                        wait_ms=0.0, work_ms=(applied - tick) * 1e3,
                        policy_ms=runner.last_ms, policy_stamp=runner.stamp,
                        **({'wtiming': wtiming.pop()} if wtiming else {}),
-                       sensors=snap))
+                       **eye, sensors=snap), blob)
       sent += 1
       if start is not None:
         late_ms.append((tick - next_tick) * 1e3)
@@ -237,9 +291,13 @@ def main(argv=None):
         during.append(pushing)
     else:
       seq += 1
+      eye, blob = ({}, b'')
+      if runner.eye is not None:
+        o = runner.eye.observe()
+        eye, blob = bridge_link.eye_frame(o, None, runner.eye.frame_t, tick)
       write(sock, dict(type='obs', step=seq, seq=seq, t=time.time(),
                        fresh=True, sensors=body.sensors(),
-                       cmd=commands.tick(), cmd_src='auto'))
+                       cmd=commands.tick(), cmd_src='auto', **eye), blob)
     # Drain what the receiver finished, as the app's drain_control does.
     while True:
       frame = receiver.get_nowait()
@@ -277,6 +335,11 @@ def main(argv=None):
           break
       elif kind == 'act':
         body.step(header['left'], header['right'])
+        if runner.eye is not None:
+          if header.get('reset'):
+            runner.eye.reset()
+          else:
+            runner.eye.move(header.get('gaze'))
       elif kind == 'ctrl' and header.get('reset'):
         runner.reset()
   receiver.close()
@@ -302,6 +365,8 @@ def main(argv=None):
       weight_age_p50_s=pct(ages, 50), weight_age_max_s=max(ages) if ages else None,
       restarts=[[round(b - a, 2) if b else None, round(c - a, 2) if c else None]
                 for a, b, c in restarts],
+      camera=bool(cam), camera_frames=runner.eye.frames if runner.eye else 0,
+      conv_ms_p50=pct(eye_ms, 50), conv_ms_p99=pct(eye_ms, 99),
   )
   print(json.dumps(stats, indent=1))
   if args.out:

@@ -1,5 +1,9 @@
 # Running the policy on the phone
 
+Camera (2026-12-14): the arena's foveated vision on the phone -- retina, gaze
+and conv encoder in numpy, frames upstream as the obs blob -- is in
+`docs/robot/CAMERA.md` (`--configs robot robot_camera`).
+
 Status 2026-09-07: the policy itself is built and verified against the JAX
 modules; the phone-side wiring is not done yet. Nothing here has been installed
 on the robot, and the live training run was not disturbed.
@@ -251,3 +255,85 @@ having; it is not the lever that matters.
   legacy `ACTION_TIMEOUT` path.
 - **The IMU handler priority** was raised to `THREAD_PRIORITY_URGENT_DISPLAY`;
   worth re-measuring `imu_age_ms` against the 7.4ms baseline once installed.
+
+## 6. HRL on the phone (2026-12-14)
+
+The phone now runs the HRL (Director) agent too, not only the flat actor.
+`main.py` used to force `env.robot.onboard False` for `agent.use_hrl`; it now
+does so only for HRL arms the numpy port does not cover
+(`deploy/export.py:hrl_unsupported`, which names the reason), and
+`env.robot.sim_phone` refuses such an arm outright.
+
+**What runs.** `NumpyPolicy` takes the HRL branch when the manifest carries
+`meta['hrl']`; it is a port of `Agent.policy`'s `use_hrl` branch
+(`ManagerMixin._manager_skill_step`, `_goal_reached`, `_feat_goal2tensor`):
+
+```
+encode, RSSM observe                      (as the flat policy)
+decide = countdown <= 0  or  reached(held goal)      variable holds
+       = step % K == 0                               fixed K
+  reached ('done'): (1 - gamma) V_wkr(s, g) <= cos_max(g, deter)
+                    and cos_max(g, deter) >= goal_reach_frac * ceil
+if decide: code ~ manager(deter, stoch)   (per block, unimix; argmax in 'eval')
+           goal = goal_dec(code)          (VQ codebook lookup + MLP, or Director MLP)
+           countdown = hold - 1           (goal_duration_fixed, or min + sampled class)
+else:      countdown -= 1
+action ~ worker(deter, stoch, goal[, countdown in [-1, 1]])
+```
+
+The carry gains `goal`, `skill` and `countdown`; a reset (or a fresh carry)
+makes the manager decide. The manager and the goal decoder run only on a
+decision (every ~4-8 steps); the reach test's worker critic runs on the other
+steps. `last_switch` says whether the manager decided this step. Covered:
+'onehot' manager, Director or VQ/SOM goal decoder without Lipschitz layers,
+fixed K or variable holds (pinned or sampled duration), reach tests
+cos / mse / done, HiTS countdown. Not covered (stays on the trainer):
+`mgr_cond_goalcode`/goal reuse, `worker_goal_input code`, goal masking,
+selection-time UCB, eps-jumps, other manager heads. Emotion: an HRL agent has
+no flat critic (`val/`); its weights carry the emotion heads only when the
+published params include `mgr_extr_val/` (the feelings readout, see
+`deploy/emotion.py`), otherwise they go without and the phone's face model
+stays off. The affect hooks (explore scale, vigour, catch,
+the trainer's limits) work as for the flat agent.
+
+**Export.** `export.pack_arrays` adds `manager_pol/`, `goal_dec/`,
+`goal_reach/` and `wkr_goal_val/` for an HRL config (`meta['hrl']` and the
+signature include their layout, so a flat phone refuses HRL weights and vice
+versa; `PolicyRunner.install` starts a fresh carry when the kind changes).
+These are exactly what the learner publishes (`Agent.policy_keys`), so the
+live push needs nothing else. Offline:
+`tools/robot/dev/export_policy.py --checkpoint <policy.pkl> --run_config
+<logdir>/config.yaml --out policy.npz` (the run's config matters: the 'done'
+test reads `agent.horizon`, which `main.robot_timing` derives from the rate).
+The flat manifest and arrays are byte-identical to before.
+
+**Verified** with `tools/robot/dev/test_numpy_hrl_policy.py`, which builds the
+real `Agent` from the run's config, loads the exported weights and steps
+`Agent.policy` itself beside `NumpyPolicy.finish`, injecting JAX's draws
+(posterior sample, manager code, worker action). On e45323's weights
+(this recipe minus the replay-only blocks), 600 steps with a reset at 300:
+
+| tensor | max rel err |
+|---|---|
+| deter | 1.9e-6 |
+| posterior logit | 1.2e-6 |
+| manager code probs (every step) | 1.9e-6 |
+| decoded goal | 1.2e-6 |
+| worker mean / stddev | 3.7e-6 / 2.3e-6 |
+| worker critic logits | 4.8e-6 |
+| switch decisions | 600/600 exact (151 decisions, 90 by the reach test) |
+| countdown | 600/600 exact |
+
+With the reach ceiling moved (`--reach_ceil 1e-6`: 150 of 175 decisions by
+the reach test; `0.3`: 43 of 84) the decisions stay exact, and a Director
+fixed-K arm (e45317's weights) matches too. The critic's two-hot *mean* is
+ill-conditioned in float32 while the critic is young (outer bins +-4.8e8
+cancel in mirrored pairs), so it differs by a median 6e-4, at worst ~0.5,
+between any two float32 implementations; that noise is the same in JAX and
+only matters for a decision right at the threshold.
+
+**On the phone.** Push `numpy_policy.py` and `policy_runner.py` (no APK
+rebuild: `tools/robot/dev/push_python.sh dreamerv3/deploy/numpy_policy.py
+dreamerv3/deploy/policy_runner.py`, or `check_app_copies.sh --fix` before a
+build). `export.py` runs on the trainer only. `PolicyRunner.benchmark()`
+reports `manager`, `goaldec` and `reach` times beside the flat stages.

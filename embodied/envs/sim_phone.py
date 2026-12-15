@@ -189,6 +189,7 @@ class SimPhone:
     explore = getattr(self.runner.policy, 'explore', 1.0)
     self.runner.install(ready[0], ready[1])
     ready[0].explore = explore
+    self._installs = getattr(self, '_installs', 0) + 1
 
   # -- a step -----------------------------------------------------------------
 
@@ -204,7 +205,38 @@ class SimPhone:
     else:
       r.feel(reward)
     _, act = r.act(sensors, command)
+    self._report(r)
     return r.modulate(act)
+
+  REPORT_S = 60.0
+
+  def _report(self, r):
+    """A line every REPORT_S s: which weights the phone runs, how many it
+    has installed, its policy time, and for an HRL policy how often its
+    manager decided (the numpy policy's own switches)."""
+    hrl = bool(getattr(r.policy, 'hrl', None))
+    if hrl and getattr(r.policy, 'last_switch', False):
+      self._switches = getattr(self, '_switches', 0) + 1
+    now = time.time()
+    last = getattr(self, '_reported', None)
+    if last is None:
+      self._reported = (now, r.steps, 0)
+      return
+    if now - last[0] < self.REPORT_S:
+      return
+    steps = r.steps - last[1]
+    sw = getattr(self, '_switches', 0) - last[2]
+    try:
+      age = f'{now - int(r.stamp) / 1e9:.1f}s'
+    except (TypeError, ValueError):
+      age = '?'
+    print(f'[sim phone] {"hrl" if hrl else "flat"} policy {r.stamp} '
+          f'(age {age}, {getattr(self, "_installs", 0)} '
+          f'installs), {steps / (now - last[0]):.1f} steps/s, '
+          f'{r.last_ms:.2f} ms/step'
+          + (f', manager decided {sw} of {steps} steps' if hrl else ''),
+          flush=True)
+    self._reported = (now, r.steps, getattr(self, '_switches', 0))
 
   def applied(self, act, step):
     """The wheels got `act` (after the trainer's limits)."""

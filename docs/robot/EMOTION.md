@@ -1,5 +1,15 @@
 # Emotion: pleasure, arousal and dominance from the internal model
 
+**2026-12-14: the phone's default is now the sim arena's readout**
+(`emotion_model feelings`, `deploy/emotion.py` EmotionFeelings = a verbatim
+copy of `embodied/core/feelings.py`: DA from the faded TD error, NA from
+KL + H[post] − H[prior], 5-HT from the 60 s value level, ACh from H[prior],
+divisive normalisation, MIX → P/A/D). The model below (v2) stays selectable
+with `--env.robot.emotion_model v2`. Face, voice and eyes: FACE.md, section
+2026-12-14. Caveat: feelings.SIGMA0 (the noise floors) were measured on arena
+runs; robot inputs may need their own (`emotion` settings `feelings:
+{sigma0: {...}}`).
+
 The target model since 2026-11-12. It replaces the 11-04 to 11-10 model
 (kept in [history/EMOTION_2026-11-06.md](history/EMOTION_2026-11-06.md)).
 The face mapping is in [FACE_MATHS.md](FACE_MATHS.md); the literature in

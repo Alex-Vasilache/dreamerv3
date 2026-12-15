@@ -174,7 +174,7 @@ def _runner_v2(**reflex):
   r.policy = pol
   r.configure(dict(body=dict(theta_zero=0.0, lo=-0.12, hi=0.161, zone=0.035,
                              pain_mode='impact', iota0=1.0, iota1=3.0),
-                   reflex=dict(reflex)))
+                   reflex=dict(reflex), model='v2'))   # default: feelings (12-14)
   r._install_emotion(pol)
   return r
 

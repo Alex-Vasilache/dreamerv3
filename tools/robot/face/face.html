@@ -18,7 +18,14 @@
    phone elsewhere with ?robot=host:port, or a recording with ?trace=URL or
    an embedded window.FACE_TRACE (tools/robot/face/trace_from_csv.py).
    ?view=face shows the face alone (double-tap the face to bring the panel
-   back); ?grid= LED columns (44); ?fps= (60); ?dpr= (1.5); ?tau= (0.08 s). */
+   back); ?grid= LED columns (44); ?fps= (60); ?dpr= (1.5); ?tau= (0.08 s).
+   Since 12-14 the phone sends the sim arena's feelings (model 'feelings':
+   P, A, D and DA/NA/5HT/ACh, embodied/core/feelings.py); the page then
+   speaks with the arena's source-filter voice (tools/voice_synth.py) and
+   shows P/A/D in fixed slots. ?voice=arena (default) | babble (the 11-06
+   voice); ?loud=gated (default, the arena videos') | soft
+   (arena.voice_from_pad); ?who=0|1|none (VOICE_ID); ?pad=0 hides the
+   numbers; ?turnlook= gain of the wheels' turn on the gaze (0, off). */
 :root {
   --stage: #030507; --panel: #0f1318; --raised: #161b22; --line: #232b35;
   --ink: #dfe5ec; --dim: #8b96a3; --faint: #56616d;
@@ -66,6 +73,7 @@ canvas.inst { display: block; width: 100%; }
 #gauges { width: 84px; height: 140px; }
 #body { height: 140px; }
 #strip { height: 132px; }
+#nm { height: 64px; }
 @media (max-aspect-ratio: 10/13) { #panel { gap: 8px; padding-top: 8px; } }
 </style>
 </head>
@@ -85,6 +93,7 @@ canvas.inst { display: block; width: 100%; }
       <div class="mod"><h2>Body</h2><canvas class="inst" id="body" aria-label="Tilt, bumpers and wheel commands"></canvas></div>
     </div>
     <div class="mod"><h2>Last 20 s</h2><canvas class="inst" id="strip" aria-label="Valence, arousal, control, pain and reward over the last 20 seconds"></canvas></div>
+    <div class="mod" id="nmmod" hidden><h2>Neuromodulators</h2><canvas class="inst" id="nm" aria-label="Dopamine, noradrenaline, serotonin and acetylcholine levels, 0 to 1"></canvas></div>
   </section>
 </div>
 <script>
@@ -113,11 +122,19 @@ canvas.inst { display: block; width: 100%; }
   const mid = { ...target };
   const has = {};   // which optional signals this source sends
   let bumpers = null, zone = 0.035, lastMsg = 0;
+  // The arena readout's raw values (model 'feelings'), unsmoothed: the
+  // numbers on screen and the voice, as in the arena videos.
+  const FEEL = ['P', 'A', 'D', 'DA', 'NA', '5HT', 'ACh'];
+  const feel = {};
+  let voiceId = null;
   function setState(e) {
     if (!e) return;
     lastMsg = performance.now();
     for (const k of AFFECT.concat(BODY))
       if (typeof e[k] === 'number' && isFinite(e[k])) { target[k] = e[k]; has[k] = true; if (!(k in mid)) mid[k] = e[k]; }
+    for (const k of FEEL)
+      if (typeof e[k] === 'number' && isFinite(e[k])) { feel[k] = e[k]; has[k] = true; }
+    if (typeof e.voice_id === 'number') voiceId = e.voice_id;
     if (typeof e.bumper_back === 'number') bumpers = [e.bumper_back, e.bumper_front];
     if (typeof e.pain_zone === 'number') zone = e.pain_zone;
   }
@@ -129,7 +146,7 @@ canvas.inst { display: block; width: 100%; }
     (function tick() {
       const s = ((performance.now() - start) / 1000) % T;
       const i = Math.min(tr.t.length - 1, Math.floor(s * (tr.hz || 10))), e = {};
-      for (const k of AFFECT.concat(BODY)) if (tr[k]) e[k] = tr[k][i];
+      for (const k of AFFECT.concat(BODY, FEEL)) if (tr[k]) e[k] = tr[k][i];
       for (const k of ['bumper_back', 'bumper_front', 'pain_zone']) if (k in tr) e[k] = tr[k];
       setState(e); setTimeout(tick, 1000 / (tr.hz || 10));
     })();
@@ -260,9 +277,124 @@ canvas.inst { display: block; width: 100%; }
       event, tick,
     };
   })();
+  // P, A, D now: the arena readout's raw values when the phone sends them
+  // (model 'feelings'), else derived from the face inputs (the arena face's
+  // arousal is 0.45 + 0.5 A).
+  function padNow() {
+    if (has.P) return { P: feel.P, A: feel.A, D: feel.D };
+    return { P: target.valence, A: (target.arousal - 0.45) / 0.5, D: target.dominance };
+  }
+
+  // ---- the arena's voice ------------------------------------------------------
+  // embodied/envs/arena.py voice_from_pad -> (amp, f0, contour, tract), with
+  // the robot's identity offset (VOICE_ID), rendered as tools/voice_synth.py
+  // synth() does, sample for sample: a glottal pulse train at f0 = 360 Hz x
+  // 2^f0 (180-720 Hz) with harmonics at 1/h^2 up to 4 kHz, through three
+  // formants (700/1220/2600 Hz / (1 + 0.3 tract)); syllables of 0.30 - 0.18
+  // amp s whenever amp > 0.12, gaps of 0.06 + 0.1 (1 - amp) s, the pitch
+  // gliding by 2^(0.4 contour (phase - 0.5)) within a syllable; a 15 ms
+  // envelope ramp; the parameters re-read every 10 ms. Loudness 'gated'
+  // (default; voice_synth --style gated, what the arena videos use) is
+  // max(A, 0)^1.5, silent at or below usual arousal; 'soft' is
+  // voice_from_pad's 0.3 + 0.55 A. voice_synth normalises a whole track to
+  // a 0.8 peak; here the gain follows the running peak (decaying over ~10 s).
+  // A ScriptProcessor, not an AudioWorklet: the phone serves the page over
+  // plain http, where worklets are unavailable.
+  const VOICE_ID = [[-0.25, 0.35], [0.25, -0.35]];
+  const LOUD = q.get('loud') || 'gated';
+  const WHO = q.get('who') === 'none' ? null : q.has('who') ? parseInt(q.get('who')) || 0 : 0;
+  function voiceFromPad(P, A, D, pain = 0) {
+    const amp = clamp(LOUD === 'soft' ? 0.3 + 0.55 * A + 0.6 * pain : Math.max(A, 0) ** 1.5 + 0.6 * pain, 0, 1);
+    let f0 = clamp(0.8 * A - 0.4 * D + 0.5 * pain, -1, 1), tract = clamp(D, -1, 1);
+    const who = voiceId !== null ? voiceId : WHO;
+    if (who !== null) { const [df, dt] = VOICE_ID[((who % 2) + 2) % 2]; f0 += df; tract += dt; }
+    return [amp, f0, clamp(P, -1, 1), tract];
+  }
+  window.__voiceFromPad = voiceFromPad;
+  // voice_synth.synth as a stream: `params()` gives (amp, f0, contour,
+  // tract) at each 10 ms block; fill(out) writes the next samples (unscaled).
+  function makeSynth(sr, params) {
+    const F_REF = [700, 1220, 2600], BW = [90, 110, 160], GATE = 0.12, blk = Math.floor(0.01 * sr);
+    const ha = new Float64Array(64);
+    let nh = 0, phase = 0, sylT = 0, sylOn = false, sylLen = 0.2, env = 0, envFrom = 0, target = 0, pos = blk, f0 = 360;
+    const st = { blocks: 0, calling: 0, params: null };
+    const formant = (f, tract) => {
+      const L = 1 + 0.3 * tract; let g = 0;
+      for (let i = 0; i < 3; i++) g += 1 / Math.sqrt(1 + ((f - F_REF[i] / L) / (BW[i] / 2)) ** 2);
+      return g;
+    };
+    function newBlock() {
+      let [amp, f0n, contour, tract] = params();
+      amp = clamp(amp, 0, 1); f0n = clamp(f0n, -1.5, 1.5); contour = clamp(contour, -1, 1); tract = clamp(tract, -1.5, 1.5);
+      st.params = [amp, f0n, contour, tract]; st.blocks++;
+      const calling = amp > GATE; if (calling) st.calling++;
+      sylT += blk / sr;
+      if (sylOn && sylT > sylLen) { sylOn = false; sylT = 0; }
+      else if (!sylOn && calling && sylT > 0.06 + 0.1 * (1 - amp)) { sylOn = true; sylT = 0; sylLen = 0.30 - 0.18 * amp; }
+      target = sylOn ? amp : 0;
+      const ph = Math.min(1, sylT / Math.max(sylLen, 1e-3));
+      f0 = 360 * 2 ** f0n * 2 ** (0.4 * contour * (ph - 0.5));
+      nh = Math.min(ha.length - 1, Math.floor(4000 / f0));
+      for (let h = 1; h <= nh; h++) ha[h] = formant(h * f0, tract) / (h * h);
+      envFrom = env; pos = 0;
+    }
+    function fill(out) {
+      for (let i = 0; i < out.length; i++) {
+        if (pos >= blk) { env = envFrom + (target - envFrom) * Math.min(1, (blk - 1) / sr / 0.015); newBlock(); }
+        const e = envFrom + (target - envFrom) * Math.min(1, pos / sr / 0.015);
+        let x = 0;
+        if (e > 1e-6) {   // sum_h ha[h] sin(2 pi h phase), by the Chebyshev recurrence
+          const th = 2 * Math.PI * (phase + f0 * pos / sr), c = 2 * Math.cos(th);
+          let s0 = 0, s1 = Math.sin(th);
+          x = ha[1] * s1;
+          for (let h = 2; h <= nh; h++) { const s2 = c * s1 - s0; s0 = s1; s1 = s2; x += ha[h] * s2; }
+          x *= e;
+        }
+        out[i] = x;
+        pos++;
+        if (pos >= blk) phase = (phase + f0 * blk / sr) % 1;   // per block, as synth()
+      }
+    }
+    return { fill, st };
+  }
+  // Offline render for checks against voice_synth.synth: calls = [[amp, f0,
+  // contour, tract], ...] per control step at hz.
+  window.__synthRender = (calls, hz, seconds, sr = 22050) => {
+    let t = 0; const blk = Math.floor(0.01 * sr);
+    const sy = makeSynth(sr, () => { const i = Math.min(calls.length - 1, Math.floor(t * hz)); t += blk / sr; return calls[i]; });
+    const out = new Float32Array(Math.floor(seconds * sr)); sy.fill(out); return Array.from(out);
+  };
+  const arenaVoice = (() => {
+    let ac = null, node = null, on = false, sy = null, peak = 0.05;
+    window.__arenaVoice = {};
+    function process(ev) {
+      const out = ev.outputBuffer.getChannelData(0), sr = ac.sampleRate;
+      sy.fill(out);
+      for (let i = 0; i < out.length; i++) {
+        peak = Math.max(Math.abs(out[i]), peak * (1 - 1 / (10 * sr)));
+        out[i] = on ? out[i] * 0.8 / Math.max(peak, 0.02) : 0;
+      }
+    }
+    return {
+      toggle() {
+        if (!ac) {
+          try {
+            ac = new (window.AudioContext || window.webkitAudioContext)();
+            sy = makeSynth(ac.sampleRate, () => { const pd = padNow(); return voiceFromPad(pd.P, pd.A, pd.D); });
+            window.__arenaVoice = sy.st;
+            node = ac.createScriptProcessor(2048, 1, 1); node.onaudioprocess = process;
+            const g = ac.createGain(); g.gain.value = 0.9; node.connect(g).connect(ac.destination);
+          } catch (e) { return null; }
+        }
+        on = !on; if (ac.state === 'suspended') ac.resume();
+        return on;
+      },
+    };
+  })();
+  const VOICE = q.get('voice') === 'babble' ? voice : arenaVoice;
   const btn = document.getElementById('sound');
   btn.onclick = () => {
-    const r = voice.toggle();
+    const r = VOICE.toggle();
     btn.textContent = r === null ? 'No sound' : r ? '♪ on' : '♪ off';
   };
 
@@ -328,6 +460,46 @@ canvas.inst { display: block; width: 100%; }
     return true;
   }
 
+  // The arena's eye (embodied/envs/arena.py Oculomotor, natural=True; Alex
+  // 12-01/12-02): the eye holds a fixation and jumps to the target once it
+  // is > 0.06 away and the wait since the last saccade has passed (gamma,
+  // shape 4, mean 0.25 s); a saccade is minimum-jerk, 21 ms + 2.2 ms/deg
+  // (Bahill, Clark & Stark 1975; 35 deg per gaze unit); within a fixation,
+  // microsaccades (Poisson, 1.5/s, ~0.4 deg, correcting 60% of the error)
+  // and a slow drift (0.2 deg/s). In the arena the target is the policy's
+  // gaze action; the phone's policy has none, so it is the face page's own
+  // affect-driven choice above (and optionally the wheels' turn).
+  const TURNLOOK = num('turnlook', 0);
+  const OC = { thresh: 0.06, deg: 35, refrMean: 0.25, microRate: 1.5, microU: 0.4 / 35, driftU: 0.2 / 35 };
+  const ocu = window.__eye = { eye: [0, 0], t: 0, last: -1e9, sac: null, wait: 0.2, saccades: 0, micro: 0 };
+  const randn = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+  const gamma4 = mean => -(mean / 4) * Math.log((1 - Math.random()) * (1 - Math.random()) * (1 - Math.random()) * (1 - Math.random()));
+  function ocuJump(to) {
+    const amp = Math.hypot(to[0] - ocu.eye[0], to[1] - ocu.eye[1]) * OC.deg;
+    ocu.sac = [ocu.eye.slice(), to.slice(), ocu.t, Math.max(1e-3, (21 + 2.2 * amp) / 1000)];
+  }
+  function ocuStep(tgt, dt) {
+    ocu.t += dt;
+    const e = ocu.eye;
+    if (ocu.sac) {
+      const [p0, p1, t0, dur] = ocu.sac, s = Math.min(1, (ocu.t - t0) / dur), m = 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5;
+      ocu.eye = [p0[0] + (p1[0] - p0[0]) * m, p0[1] + (p1[1] - p0[1]) * m];
+      if (s >= 1) ocu.sac = null;
+    } else if (Math.max(Math.abs(tgt[0] - e[0]), Math.abs(tgt[1] - e[1])) > OC.thresh && ocu.t - ocu.last >= ocu.wait) {
+      ocuJump(tgt); ocu.last = ocu.t; ocu.wait = gamma4(OC.refrMean); ocu.saccades++;
+      kick('wide', -1.5);   // a saccade carries a small squash (Vector's animators)
+    } else if (Math.random() < OC.microRate * dt) {
+      let sx = 0.6 * (tgt[0] - e[0]) + randn() * 0.5 * OC.microU, sy = 0.6 * (tgt[1] - e[1]) + randn() * 0.5 * OC.microU;
+      const n = Math.hypot(sx, sy);
+      if (n > OC.microU * 1.5) { sx *= OC.microU * 1.5 / n; sy *= OC.microU * 1.5 / n; }
+      ocuJump([e[0] + sx, e[1] + sy]); ocu.micro++;
+    } else {
+      const k = OC.driftU * Math.sqrt(dt);
+      ocu.eye = [e[0] + randn() * k, e[1] + randn() * k];
+    }
+    return ocu.eye;
+  }
+
   let effortLP = 0, aRise = 0, startleAt = -1e9, hurtHigh = false, halfAt = -1e9, phase = 0, blinkAt = 0, blinkT = 1, sacAt = 0, gaze = [0, 0], prevA = 0.4, prevTd = 0, prevPain = 0, flash = 0;
   function drawFace(dt, ms) {
     const v = clamp(mid.valence, -1, 1), a = clamp(mid.arousal, 0, 1), d = clamp(mid.dominance, -1, 1);
@@ -360,17 +532,20 @@ canvas.inst { display: block; width: 100%; }
     blinkT = Math.min(1, blinkT + dt / 0.14);
     const blink = Math.sin(Math.PI * blinkT) ** 2;
 
-    // Saccades: quick darts to a new spot, often when aroused; in control
-    // the gaze holds steady and level, helpless it slides down and away.
+    // Where to look: a new spot now and then, often when aroused; in control
+    // the gaze holds steady and level, helpless it slides down and away. The
+    // eye gets there by the arena's saccade/fixation dynamics (ocuStep).
     if (ms > sacAt) {
       const steady = clamp(0.5 + 0.5 * d, 0, 1);
       gaze = [(Math.random() * 2 - 1) * (0.35 + 0.9 * (1 - steady)) + 0.6 * Math.max(0, -d) * (Math.random() < 0.5 ? -1 : 1),
         (Math.random() * 2 - 1) * 0.35 + 1.0 * Math.max(0, -d)];   // helpless: averted and down (Adams & Kleck 2003)
       if (Math.random() < 0.4 * steady) gaze = [0, 0];   // back to looking at you
-      kick('wide', -1.5);   // a dart carries a small squash (Vector's animators)
       sacAt = ms + (250 + Math.random() * 550) * (0.6 + 1.8 * (1 - a)) * (0.7 + 0.6 * steady);
     }
-    const gx = sp('gx', gaze[0], 45), gy = sp('gy', gaze[1], 45);
+    // Optional: look where the wheels turn (?turnlook=gain; the robot's left
+    // is the viewer's right, +x). Off by default: the wheel sign is per robot.
+    const turn = TURNLOOK && has.act_l ? TURNLOOK * clamp((mid.act_r - mid.act_l) / 2, -1, 1) : 0;
+    const [gx, gy] = ocuStep([clamp(gaze[0] + turn, -1.6, 1.6), gaze[1]], dt);
 
     // Tonic layer (docs/robot/FACE.md has the reasons). Valence is the
     // eyes' shape: the upper lid's slope and height for unhappy (the brow,
@@ -487,8 +662,21 @@ canvas.inst { display: block; width: 100%; }
       ctx.fillStyle = `rgb(${Math.min(255, r * w + 30 * w * w)},${Math.min(255, g * w + 30 * w * w)},${Math.min(255, b * w + 30 * w * w)})`;
       ctx.fill(paths[lv]);
     }
+    // P, A, D in fixed monospace slots (as the arena videos: the text never
+    // jumps when a sign flips), along the bottom of the stage.
+    if (SHOW_PAD) {
+      const pad = padNow(), fs = Math.max(11, Math.min(22, W / 26));
+      ctx.font = `${fs}px ${MONO}`; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(223,229,236,0.55)';
+      const cw = ctx.measureText('0').width, slot = 9 * cw, x0 = W / 2 - 1.5 * slot + cw / 2, y = H - Math.max(10, fs * 0.8);
+      ['P', 'A', 'D'].forEach((k, i) => {
+        const v = clamp(pad[k] || 0, -9.99, 9.99);
+        ctx.fillText(`${k} ${v < 0 ? '-' : '+'}${Math.abs(v).toFixed(2)}`, x0 + i * slot, y);
+      });
+    }
     window.__face = { mid, target, eyes, springs, frames: (window.__face?.frames || 0) + 1, ms: performance.now() - ms };
   }
+  const SHOW_PAD = q.get('pad') !== '0';
   function hsl(h, s, l) {
     s /= 100; l /= 100;
     const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
@@ -552,7 +740,7 @@ canvas.inst { display: block; width: 100%; }
       text(g, label, x, h - 6, C.dim, 'center', 'middle', 10);
       text(g, (val >= 0 && bipolar ? '+' : '') + val.toFixed(2), x, 6, C.ink, 'center', 'middle', 10);
     };
-    col(w * 0.27, 'control', clamp(mid.dominance, -1, 1), -1, 1, C.control, true);
+    col(w * 0.27, has.D ? 'D' : 'control', clamp(mid.dominance, -1, 1), -1, 1, C.control, true);
     col(w * 0.73, 'pain', clamp(mid.pain, 0, 1), 0, 1, C.pain, false);
   }
 
@@ -649,6 +837,25 @@ canvas.inst { display: block; width: 100%; }
     text(g, 'now', x1, h - 4, C.faint, 'right', 'middle', 9);
   }
 
+  // The arena readout's four neuromodulator levels (0..1, 0.5 = usual).
+  const nmmod = document.getElementById('nmmod');
+  function drawNM() {
+    if (!has.DA) return;
+    nmmod.hidden = false;
+    const [g, w, h] = sizeCanvas(document.getElementById('nm'));
+    g.clearRect(0, 0, w, h);
+    const rows = [['DA', 'DA', C.pos], ['NA', 'NA', C.arousal], ['5HT', '5-HT', C.control], ['ACh', 'ACh', C.reward]];
+    const lab = 40, vw = 44, x0 = lab, x1 = w - vw, rh = h / rows.length;
+    rows.forEach(([k, name, color], i) => {
+      const y = i * rh + rh / 2, v = clamp(feel[k] ?? 0.5, 0, 1), X = t => x0 + t * (x1 - x0);
+      text(g, name, 0, y, C.dim, 'left', 'middle', 10);
+      g.fillStyle = C.raised; g.fillRect(x0, y - 4, x1 - x0, 8);
+      g.fillStyle = color; g.fillRect(Math.min(X(0.5), X(v)), y - 3, Math.max(1.5, Math.abs(X(v) - X(0.5))), 6);
+      g.fillStyle = C.dim; g.fillRect(X(0.5) - 0.5, y - 6, 1, 12);
+      text(g, v.toFixed(2), w, y, C.ink, 'right', 'middle', 10);
+    });
+  }
+
   // One line in words: the quadrant, then control and pain when they stand out.
   const reading = document.getElementById('reading');
   function words() {
@@ -696,7 +903,7 @@ canvas.inst { display: block; width: 100%; }
     instT += dt;
     if (!app.classList.contains('face-only')) drawBody();   // the body every frame
     if (!app.classList.contains('face-only') && instT >= 1 / 15) {   // the rest at 15 fps
-      instT = 0; drawMap(); drawGauges(); drawStrip();
+      instT = 0; drawMap(); drawGauges(); drawStrip(); drawNM();
       const [w, x] = words(), s = w + '|' + x;
       if (s !== lastWords) { lastWords = s; reading.innerHTML = w + (x ? `<small>· ${x}</small>` : ''); }
       if (performance.now() - lastMsg > 3000 && src.className === 'on' && !q.get('trace') && !window.FACE_TRACE)
