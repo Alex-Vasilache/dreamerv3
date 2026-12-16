@@ -2532,6 +2532,9 @@ jtau1:
   agent.jumpy.tau_hi: 1.0
 jtau4:
   agent.jumpy.tau_hi: 4.0
+# 12-16: same jump range as jroll (1-8 s with jtaulo1).
+jtau8:
+  agent.jumpy.tau_hi: 8.0
 jent4:
   agent.jumpy.wkr_ent: 3e-4
 jrewrssm:
