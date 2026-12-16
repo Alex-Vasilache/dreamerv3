@@ -164,6 +164,7 @@ defaults:
       expl_disc: False
       her_const: False
       pen_tau: False
+      hybrid: False
       lam: 0.95
       wkr_ent: 3e-4
       mgr_ent: 1e-3
@@ -2532,6 +2533,12 @@ jtau1:
   agent.jumpy.tau_hi: 1.0
 jtau4:
   agent.jumpy.tau_hi: 4.0
+# 12-16: worker imagines in the RSSM (jroll), manager in the jump model.
+jhybrid:
+  agent.jumpy.hybrid: True
+  agent.jumpy.tau_hi: 8.0
+jpen0:
+  agent.jumpy.unc_pen: 0.0
 # 12-16: same jump range as jroll (1-8 s with jtaulo1).
 jtau8:
   agent.jumpy.tau_hi: 8.0

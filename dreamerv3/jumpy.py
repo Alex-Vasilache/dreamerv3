@@ -133,6 +133,7 @@ class JumpyAgent(embodied.jax.Agent):
     self.expl_disc = bool(jc.get('expl_disc', False))
     self.her_const = bool(jc.get('her_const', False))
     self.pen_tau = bool(jc.get('pen_tau', False))
+    self.hybrid = bool(jc.get('hybrid', False))
     # Penalty in the manager's task return; default = unc_pen. 0 leaves the
     # manager free to pick goals in unfamiliar regions (where the novelty
     # bonus points) while the worker still avoids uncertain macros.
@@ -937,6 +938,26 @@ class JumpyAgent(embodied.jax.Agent):
     return jax.tree.map(sg, mets)
 
   def _imagine_loss(self, repfeat, training, robs=None):
+    if not self.hybrid:
+      return self._imagine_core(repfeat, training, robs)
+    # Hybrid (12-16): the worker learns from macros executed step by step in
+    # the RSSM (jroll, short and exact; h2215 learns pin pad that way), the
+    # manager from the jump model's long-horizon imagination. Both passes
+    # use the same policies; each keeps only its own losses.
+    old = self.roll
+    self.roll = True
+    lw, mw = self._imagine_core(repfeat, training, robs)
+    self.roll = False
+    lm, mm = self._imagine_core(repfeat, training, robs)
+    self.roll = old
+    losses = {k: v for k, v in lw.items() if k.startswith('wkr')}
+    losses.update({k: v for k, v in lm.items() if not k.startswith('wkr')})
+    metrics = dict(mm)
+    metrics.update({k: v for k, v in mw.items() if k.startswith('wkr/')})
+    metrics.update({'jmp_' + k: v for k, v in mm.items() if k.startswith('wkr/')})
+    return losses, metrics
+
+  def _imagine_core(self, repfeat, training, robs=None):
     jc = self.jc
     H, W = int(jc.mgr_steps), int(jc.wkr_jumps)
     B, T = repfeat['deter'].shape[:2]
