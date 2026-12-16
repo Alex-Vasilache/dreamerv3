@@ -46,7 +46,8 @@ defaults:
     dmlab: {size: [64, 64], repeat: 4, episodic: True, use_seed: True}
     minecraft: {size: [64, 64], break_speed: 100.0, logs: False, length: 36000}
     dmc: {size: [64, 64], repeat: 1, proprio: True, image: True, camera: -1}
-    loconav: {size: [64, 64], repeat: 1, camera: -1, image: True, ego_obs: True}
+    # ego_obs False (default since 2026-12-16): camera fed once, as Director.
+    loconav: {size: [64, 64], repeat: 1, camera: -1, image: True, ego_obs: False}
     # Director paper, Sec. 3.1: "Episodes last for 2000 steps and there are
     # no intermediate rewards for activating the pads." Both our pinpad.py
     # and the released Director repo default the constructor to length=10000
@@ -658,9 +659,10 @@ defaults:
     worker_actent_vel: 0.1
     worker_actent_init: 1.0
     worker_actent_perdim: True
-    # Fix (2026-12-16): don't divide bounded_normal's per-element entropy range
-    # by the action dim again (hrl/losses.py). Off = old behaviour.
-    worker_actent_fix_perelem: False
+    # Fix (2026-12-16, DEFAULT ON since 12-16 per user): don't divide
+    # bounded_normal's per-element entropy range by the action dim again
+    # (hrl/losses.py). False = the buggy pre-12-16 behaviour.
+    worker_actent_fix_perelem: True
     # Fix 4 (2026-12-16): worker policy loss by backprop through imagination
     # (Director actor_grad_cont: backprop), gradient routed to the worker only.
     wkr_backprop: False
@@ -1090,6 +1092,9 @@ dreamerv3:
 # keeps its meaning if a default later moves.
 director:
   <<: *size6m
+  # Worker action-std floor 0.03 as TF Director (configs.yaml:64); was
+  # DreamerV3's 0.1. Default for every HRL arm since 2026-12-16 (user).
+  agent.policy.minstd: 0.03
   # DreamerV3's dmc_vision cell: 1.1M env steps at replay ratio 256 =
   # ~2.8e8 replayed steps. Wall time is set by gradient count, not env
   # steps, so this is within 10%% of the old 64 x 4M and costs the same.
