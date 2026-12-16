@@ -16,7 +16,7 @@ class LocoNav(embodied.Env):
 
   def __init__(
       self, name, repeat=1, size=(64, 64), camera=-1, again=False,
-      termination=False, weaker=1.0, image=True):
+      termination=False, weaker=1.0, image=True, ego_obs=True):
     if name.endswith('hz'):
       name, freq = name.rsplit('_', 1)
       freq = int(freq.strip('hz'))
@@ -56,10 +56,18 @@ class LocoNav(embodied.Env):
     self._env = dmc.DMC(env, repeat, size=size, camera=camera, image=image)
     self._visited = None
     self._weaker = weaker
+    # ego_obs=False drops dm_control's own 'walker_egocentric_camera' obs.
+    # It is the same frame as 'image' (camera 4 = walker/egocentric), so by
+    # default the encoder sees the camera twice and the decoder's image loss
+    # counts double. TF Director feeds only 'image' (configs.yaml loconav
+    # cnn_keys: 'image'). Added 2026-12-16; default keeps the old behaviour.
+    self._drop = () if ego_obs else ('walker_egocentric_camera',)
 
   @property
   def obs_space(self):
     spaces = self._env.obs_space.copy()
+    for key in self._drop:
+      spaces.pop(key, None)
     spaces['log/coverage'] = elements.Space(np.int32, low=-1)
     return spaces
 
@@ -73,6 +81,8 @@ class LocoNav(embodied.Env):
       action = action.copy()
       action['action'] *= self._weaker
       obs = self._env.step(action)
+    for key in self._drop:
+      obs.pop(key, None)
     if obs['is_first']:
       self._visited = set()
     global_pos = self._walker.get_pose(

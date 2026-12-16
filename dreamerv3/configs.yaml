@@ -46,7 +46,7 @@ defaults:
     dmlab: {size: [64, 64], repeat: 4, episodic: True, use_seed: True}
     minecraft: {size: [64, 64], break_speed: 100.0, logs: False, length: 36000}
     dmc: {size: [64, 64], repeat: 1, proprio: True, image: True, camera: -1}
-    loconav: {size: [64, 64], repeat: 1, camera: -1, image: True}
+    loconav: {size: [64, 64], repeat: 1, camera: -1, image: True, ego_obs: True}
     # Director paper, Sec. 3.1: "Episodes last for 2000 steps and there are
     # no intermediate rewards for activating the pads." Both our pinpad.py
     # and the released Director repo default the constructor to length=10000
@@ -658,6 +658,9 @@ defaults:
     worker_actent_vel: 0.1
     worker_actent_init: 1.0
     worker_actent_perdim: True
+    # Fix (2026-12-16): don't divide bounded_normal's per-element entropy range
+    # by the action dim again (hrl/losses.py). Off = old behaviour.
+    worker_actent_fix_perelem: False
     # Rao's quadratic entropy on the manager's skill head. Entropy fixes how
     # MUCH mass the manager spreads; Rao fixes how far apart, along the ordered
     # SOM codebook, the classes carrying it are. Q = sum_{a,b} p_a p_b d(a,b),
@@ -2455,3 +2458,21 @@ dir_size:
   .*\.rssm: {deter: 1024, hidden: 1024, classes: 32}
   .*\.depth: 64
   .*\.units: 512
+
+# 2026-12-16 ant maze bug hunt, fix 1: the worker entropy controller's
+# normalization divided bounded_normal's per-element min/max entropy by the
+# action dim a second time (8x too narrow on the ant). Only matters with
+# worker_actent_adapt True (og); wkr_ent_fixed arms are unaffected.
+fix_wkr_entnorm:
+  agent.worker_actent_fix_perelem: True
+
+# Fix 2: feed the ant's camera once, as TF Director does (drops the duplicate
+# walker_egocentric_camera obs; see embodied/envs/loconav.py).
+fix_loconav_onecam:
+  env.loconav.ego_obs: False
+
+# Fix 3: worker action-std floor as in TF Director (actor minstd 0.03,
+# director/embodied/agents/director/configs.yaml:64); ours defaults to 0.1.
+# The entropy range (bounded_normal minent) follows minstd automatically.
+fix_wkr_minstd:
+  agent.policy.minstd: 0.03

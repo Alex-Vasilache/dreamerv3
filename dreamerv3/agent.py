@@ -741,6 +741,8 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
           getattr(config, 'worker_actent_adapt', False))
       self.worker_actent_perdim = bool(
           getattr(config, 'worker_actent_perdim', True))
+      self.worker_actent_fix_perelem = bool(
+          getattr(config, 'worker_actent_fix_perelem', False))
 
       def wkr_actent_shape(space):
         # `space.shape` IS the per-dimension entropy shape here, discrete or
@@ -2395,7 +2397,9 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         horizon=self.config.horizon,
         wkr_actent_adapter=(
             self.wkr_actent if self.worker_actent_adapt else None),
-        wkr_actent_perdim=self.worker_actent_perdim)
+        wkr_actent_perdim=self.worker_actent_perdim,
+        wkr_actent_fix_perelem=getattr(
+            self, 'worker_actent_fix_perelem', False))
     K_split = worker_split_window(
         self.config.worker_split_traj, self.variable_goal_length,
         # Reach-based switches are irregular: the K-window grid does not apply.

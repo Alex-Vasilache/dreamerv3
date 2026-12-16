@@ -51,6 +51,7 @@ def imag_loss_wkr(
     skill_window=0,
     wkr_actent_adapter=None,
     wkr_actent_perdim=True,
+    wkr_actent_fix_perelem=False,
     boot_value=None,
     boot_slowvalue=None,
     boot_zero=None,
@@ -144,17 +145,7 @@ def imag_loss_wkr(
         terms.append(-actent * wkr_ents[k])
         continue
       ent_perdim = head_entropy_perdim_time(head)
-      L = ent_perdim.shape[-1] if ent_perdim.ndim > 2 else 1
-      # minent/maxent are scalars for a categorical head but PER-ELEMENT arrays
-      # for a continuous one, where the entropy range depends on the predicted
-      # std -- so they carry the full time axis while the entropy above has
-      # already been sliced to T-1. Align before normalizing.
-      def _align(x):
-        x = jnp.asarray(x, f32)
-        if x.ndim >= 2 and x.shape[1] == ent_perdim.shape[1] + 1:
-          x = x[:, :-1]
-        return x
-      lo, hi = _align(inner.minent) / L, _align(inner.maxent) / L
+      lo, hi = worker_entropy_range(inner, ent_perdim, wkr_actent_fix_perelem)
       ent_norm = (ent_perdim - lo) / jnp.maximum(hi - lo, 1e-8)
       if wkr_actent_perdim and ent_perdim.ndim > 2:
         loss_pd, mets = adapter(ent_norm, update=update)
@@ -868,3 +859,31 @@ def lambda_return(last, term, rew, val, boot, disc, lam):
   for t in reversed(range(live.shape[1])):
     rets.append(interm[:, t] + live[:, t] * cont[:, t] * rets[-1])
   return jnp.stack(list(reversed(rets))[:-1], 1)
+
+
+def worker_entropy_range(inner, ent_perdim, fix_perelem=False):
+  """Per-dim (lo, hi) entropy range for normalizing the worker's entropy.
+
+  minent/maxent are scalars for a categorical head but PER-ELEMENT arrays for
+  a continuous one, where the range depends on the predicted std -- so they
+  carry the full time axis while ``ent_perdim`` has already been sliced to
+  T-1. Align before normalizing.
+
+  Director (TF nets.py:392) stores minent/maxent as the TOTAL over all action
+  dims and divides by L to get a per-dim range (agent.py:362). Our heads
+  differ: a categorical head's range is a total (embodied/jax/heads.py:138)
+  but bounded_normal's is already PER ELEMENT (heads.py:239), so dividing by L
+  there made the range L times too narrow (8x on the ant) and pinned the
+  worker's normalized entropy above target. ``fix_perelem`` (2026-12-16) skips
+  the division for per-element ranges; False keeps the old behaviour.
+  """
+  L = ent_perdim.shape[-1] if ent_perdim.ndim > 2 else 1
+  def _align(x):
+    x = jnp.asarray(x, f32)
+    if x.ndim >= 2 and x.shape[1] == ent_perdim.shape[1] + 1:
+      x = x[:, :-1]
+    return x
+  lo, hi = _align(inner.minent), _align(inner.maxent)
+  if not (fix_perelem and lo.ndim == ent_perdim.ndim):
+    lo, hi = lo / L, hi / L
+  return lo, hi
