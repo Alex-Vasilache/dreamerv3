@@ -2445,3 +2445,13 @@ wkr_v3_noopt:
     retnorm: {impl: perc, rate: 0.01, limit: 1.0, perclo: 5.0, perchi: 95.0, debias: False}
     wkr_own_critic: True
     wkr_own_advnorm: True
+
+# 2026-12-16 finals: model at TF Director's size (embodied/agents/director/
+# configs.yaml: rssm units/deter 1024, 32x32 stoch, cnn_depth 64, 512-wide
+# heads). Unlike director_match it leaves batch alone, so pubmatch's 16x64
+# still applies. Ant maze size test (h2006/h2007): both og and ours scored 0
+# at size6m with ~7-10 maze cells visited per episode.
+dir_size:
+  .*\.rssm: {deter: 1024, hidden: 1024, classes: 32}
+  .*\.depth: 64
+  .*\.units: 512
