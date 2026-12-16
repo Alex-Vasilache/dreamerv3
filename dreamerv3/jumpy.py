@@ -241,6 +241,7 @@ class JumpyAgent(embodied.jax.Agent):
     scales.update(dict(jc.loss_scales))
     self.scales = scales
     self.offline = bool(jc.get('offline', False))
+    self.diag = bool(jc.get('diag', False))
 
   # ---------------------------------------------------------------------------
   # Plumbing
@@ -637,6 +638,8 @@ class JumpyAgent(embodied.jax.Agent):
       cl, cm = self._chain_loss(ng, fobs, fprev)
       jl.update(cl)
       jm.update(cm)
+    if self.diag:
+      jm.update(self._offline_eval(ng, fobs, fprev))
     losses.update(jl)
     metrics.update(jm)
 

@@ -126,6 +126,13 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
     elements.checkpoint.load(args.from_checkpoint, dict(
         agent=bind(agent.load, regex=args.from_checkpoint_regex)))
   cp.load_or_save()
+  prefill = getattr(args, 'prefill_replay', '')
+  if prefill:
+    # Extra replay chunks from another run, loaded on every start (requeues
+    # included); they are never re-saved into this run's own replay folder.
+    before = len(replay)
+    replay.load(directory=elements.Path(prefill))
+    print(f'Prefilled replay from {prefill}: {before} -> {len(replay)} items')
   reset_regex = getattr(args, 'reset_regex', '')
   if reset_regex and not (logdir / 'reset_done').exists():
     keys = agent.reset_params(reset_regex)

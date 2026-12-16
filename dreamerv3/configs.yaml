@@ -96,6 +96,8 @@ defaults:
     # logdir/reset_done keeps a requeue from resetting again). Names include
     # optimizer state paths, so a module's moments reset with it. '' = off.
     reset_regex: ''
+    # Replay folder of another run to load on top of this run's replay.
+    prefill_replay: ''
     episode_timeout: 180
     actor_addr: 'localhost:{auto}'
     replay_addr: 'localhost:{auto}'
@@ -152,6 +154,7 @@ defaults:
       chain: 0
       chain_pairs: 8
       offline: False
+      diag: False
       ens: 1
       prob: False
       sig_min: 1e-3
@@ -2589,6 +2592,17 @@ jens:
 # Plain Gaussian NLL for the jump (beta 0) instead of beta-NLL 0.5.
 jnll0:
   agent.jumpy.nll_beta: 0.0
+# 12-16 diagnosis of the jump model in RL. jdiag: log the offline jump-model
+# eval (open-loop chains of real macros, error/calibration vs 1-step rollout,
+# reward readout error on windows with reward) on the RL replay every update.
+jdiag:
+  agent.jumpy.diag: True
+# jwarm: start from h2222's replay (hier jroll agent, 1.5M steps, scores ~354)
+# and its trained 1-step world model; jump model and policies start fresh.
+jwarm:
+  run.prefill_replay: /work/DoyaU/vasilache/work/jumpy_warm_src/h2222/replay
+  run.from_checkpoint: /work/DoyaU/vasilache/work/jumpy_warm_src/h2222/ckpt/20261216T193129F943153
+  run.from_checkpoint_regex: '^(enc|dyn|dec|rew|con)/'
 # Offline jump-model test (dreamerv3/jumpy_offline.py). wd 0 so the frozen
 # world-model weights (zero gradient) do not decay.
 joffline:
