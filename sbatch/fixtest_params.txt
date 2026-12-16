@@ -1,0 +1,14 @@
+director loconav_ant_maze_m 0 h2008 director_og pubmatch fix_wkr_backprop fix_wkr_entnorm
+director loconav_ant_maze_m 0 h2009 director_og pubmatch fix_wkr_backprop
+director loconav_ant_maze_m 0 h2010 director_og pubmatch fix_wkr_entnorm
+director loconav_ant_maze_m 0 h2011 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5 fix_wkr_backprop
+director loconav_ant_maze_m 0 h2012 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 fix_wkr_backprop
+director loconav_ant_maze_m 0 h2013 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 goal_reach_off
+director loconav_ant_maze_m 0 h2014 director_og pubmatch fix_loconav_onecam
+director loconav_ant_maze_m 0 h2015 director_og pubmatch fix_wkr_minstd
+director loconav_ant_maze_m 0 h2016 director_og pubmatch fix_wkr_backprop fix_wkr_entnorm fix_loconav_onecam fix_wkr_minstd
+director loconav_ant_maze_m 0 h2017 director_og wkr_ent_fixed wkr_v3 goal_som_line goal_even goal_hold_reach goal_hold_done goal_hold_cap8 goal_hold_realsw pubmatch replay_mgrtd replay_is06 fix_wkr_backprop fix_loconav_onecam fix_wkr_minstd
+director dmc_cheetah_run 0 h2018 director_og pubmatch
+director dmc_cheetah_run 0 h2019 director_og pubmatch fix_wkr_backprop fix_wkr_entnorm
+director dmc_cheetah_run 0 h2020 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5 fix_wkr_backprop
+director dmc_cheetah_run 0 h2021 director_og wkr_ent_fixed wkr_v3 pubmatch wkr_lr4e5
