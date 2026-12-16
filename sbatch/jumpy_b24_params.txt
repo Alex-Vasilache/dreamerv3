@@ -1,0 +1,1 @@
+jumpy pinpad_four 0 h2221 jrepeat jrate1 jent4 jtaulo1 jchain jprob jens jnll0 jexplv jmrepval jfix jpen0 jhybrid jrewrssm
