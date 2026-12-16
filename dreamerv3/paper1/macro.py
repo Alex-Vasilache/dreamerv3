@@ -58,10 +58,12 @@ def one_hot(idx, n):
 
 
 def sample(C, length, rng, discrete, kappa=10.0, noise=0.0, M=None,
-           sample_length=True):
+           sample_length=True, coherent=False):
   """Draw a concrete action sequence from macro (bin of `length`, C).
 
   discrete: returns int indices [Delta'], sampled from softmax(kappa * score).
+    coherent=True uses one uniform draw for every step (inverse CDF with a
+    shared random number), so neighbouring steps agree instead of flickering.
   continuous: returns [Delta', d] = clip(score + noise * N(0, 1), -1, 1).
   """
   M = M or C.shape[0]
@@ -77,6 +79,6 @@ def sample(C, length, rng, discrete, kappa=10.0, noise=0.0, M=None,
     p = np.exp(z)
     p /= p.sum(-1, keepdims=True)
     cum = p.cumsum(-1)
-    r = rng.random((L, 1))
+    r = np.full((L, 1), rng.random()) if coherent else rng.random((L, 1))
     return (r > cum).sum(-1).clip(0, C.shape[1] - 1)
   return np.clip(s + noise * rng.standard_normal(s.shape), -1, 1)

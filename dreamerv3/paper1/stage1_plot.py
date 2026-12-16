@@ -18,12 +18,13 @@ GREEN, BLACK = '#00a86b', '#0b0d0c'
 COLS = {'pinpad': '#00a86b', 'cartpole': '#c2185b', 'antmaze': '#0072b2',
         'breakout': '#e69f00', 'crafter': '#56b4e9'}
 TITLE = {'pinpad': 'Pin pad four: agent path', 'cartpole':
-         'Cartpole: pole-tip path', 'antmaze': 'Ant Maze M: torso path (x, y)',
+         'Cartpole: pole angle over time', 'antmaze': 'Ant Maze M: torso path (x, y)',
          'breakout': 'Breakout: paddle x over time', 'crafter':
          'Crafter: player path on the map'}
 
 
-def background(ax, d, start_xy=None):
+def background(ax, d, si, start_xy=None):
+  d = {k: (v[si] if k.startswith('bg_') else v) for k, v in d.items()}
   if 'bg_img' in d:
     ax.imshow(d['bg_img'], extent=tuple(d['bg_extent']), interpolation='nearest')
   if 'bg_walls' in d:
@@ -38,6 +39,19 @@ def background(ax, d, start_xy=None):
       ax.set_ylim(start_xy[1] - r, start_xy[1] + r)
 
 
+def breaks(q, name):
+  """Insert NaN where a grid-world path jumps more than one cell (reset)."""
+  if name not in ('crafter', 'pinpad') or len(q) < 2:
+    return q
+  jump = np.abs(np.diff(q, axis=0)).sum(-1) > 1.5
+  out = [q[0]]
+  for i in range(1, len(q)):
+    if jump[i - 1]:
+      out.append(np.full(q.shape[1], np.nan))
+    out.append(q[i])
+  return np.array(out)
+
+
 def gallery(d, out, start):
   name = str(d['name'])
   lengths = list(d['lengths'])
@@ -46,29 +60,31 @@ def gallery(d, out, start):
     idx = np.where((d['start'] == start) & (d['L'] == L))[0][0]
     real, paths = d['real'][idx], d['paths'][idx]
     k, lo, hi = d['bin'][idx]
-    if name == 'breakout':
+    if name in ('breakout', 'cartpole'):
+      dim, f = (0, 1.0) if name == 'breakout' else (1, 180 / np.pi)
       for p in paths:
-        ax.plot(p[:, 0], color=GREEN, alpha=.35, lw=1)
-      ax.plot(real[:, 0], color=BLACK, lw=2)
+        ax.plot(f * p[:, dim], color=GREEN, alpha=.35, lw=1)
+      ax.plot(f * real[:, dim], color=BLACK, lw=2)
       ax.set_xlabel('step')
-      ax.set_ylim(0, 144)
-      ax.set_ylabel('paddle x (pixels)')
+      if name == 'breakout':
+        ax.set_ylim(0, 144)
+        ax.set_ylabel('paddle x (pixels)')
+      else:
+        ax.set_ylabel('pole angle (deg, 0 = up)')
     else:
-      background(ax, d, real[0])
-      if name == 'cartpole':
-        ax.axhline(0, color='#c9cfcc', lw=2)
+      background(ax, d, start, real[0])
       for p in paths:
         ok = ~np.isnan(p[:, 0])
         q = p[ok]
-        ax.plot(q[:, 0], q[:, 1], color=GREEN, alpha=.35, lw=1)
+        qb = breaks(q, name)
+        ax.plot(qb[:, 0], qb[:, 1], color=GREEN, alpha=.35, lw=1)
         ax.plot(q[-1, 0], q[-1, 1], 'o', color=GREEN, ms=3.5, alpha=.8)
       ok = ~np.isnan(real[:, 0])
       r = real[ok]
-      ax.plot(r[:, 0], r[:, 1], color=BLACK, lw=2)
+      rb = breaks(r, name)
+      ax.plot(rb[:, 0], rb[:, 1], color=BLACK, lw=2)
       ax.plot(r[-1, 0], r[-1, 1], 'o', color=BLACK, ms=6)
       ax.plot(r[0, 0], r[0, 1], 'o', mfc='white', mec=BLACK, ms=7)
-      if name == 'cartpole':
-        ax.set_aspect('equal', adjustable='datalim')
       if name == 'antmaze':
         ax.set_aspect('equal')
     ax.set_title('Δ = %d' % L + ('' if lo == hi else '  (bin %d–%d)' % (lo, hi)),

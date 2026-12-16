@@ -32,6 +32,8 @@ PINPAD_REPLAY = glob.glob(f'{WORK}/h2201_pinpad_four_*/logdir/replay')
 CARTPOLE_REPLAY = f'{WORK}/jumpy_data_src/dmc_cartpole_swingup/replay'
 
 
+COHERENT = False
+
 # ----------------------------------------------------------------- adapters
 
 class PinPad:
@@ -76,11 +78,16 @@ class Cartpole:
     self.ph = self.env.physics
 
   def save(self):
-    return self.ph.get_state().copy()
+    # Also the env's step counter: dm_control ends the episode after 1000
+    # counted steps, and restores would otherwise keep adding to it.
+    return (self.ph.get_state().copy(), float(self.ph.data.time),
+            self.env._step_count, self.env._reset_next_step)
 
   def load(self, s):
     with self.ph.reset_context():
-      self.ph.set_state(s)
+      self.ph.set_state(s[0])
+    self.ph.data.time = s[1]
+    self.env._step_count, self.env._reset_next_step = s[2], s[3]
 
   def step(self, a):
     self.env.step(np.asarray(a, float).reshape(1))
@@ -88,7 +95,7 @@ class Cartpole:
   def pos(self):
     x = float(self.ph.named.data.qpos['slider'][0])
     th = float(self.ph.named.data.qpos['hinge_1'][0])
-    return np.array([x + np.sin(th), np.cos(th)])  # pole tip
+    return np.array([x, th])  # cart x (m), pole angle (rad, 0 = up)
 
   def bg(self):
     return {}
@@ -109,11 +116,14 @@ class AntMaze:
     self.n = int(self.dm.action_spec().shape[0])
 
   def save(self):
-    return self.ph.get_state().copy()
+    return (self.ph.get_state().copy(), float(self.ph.data.time),
+            self.dm._reset_next_step)
 
   def load(self, s):
     with self.ph.reset_context():
-      self.ph.set_state(s)
+      self.ph.set_state(s[0])
+    self.ph.data.time = s[1]
+    self.dm._reset_next_step = s[2]
 
   def step(self, a):
     self.dm.step(np.asarray(a, float))
@@ -134,7 +144,25 @@ class AntMaze:
 
 class Breakout:
   name, discrete, n = 'breakout', True, 4
-  source = 'scripted (sticky random actions)'
+  source = 'scripted (steer paddle to random targets)'
+
+  def scripted(self, L, rng):
+    """Steer the paddle toward a random target x, new target every ~20 steps;
+    run from the current state, then restore it."""
+    s, x0 = self.save(), self.pos()[0]
+    acts, target, x = [], rng.uniform(10, 134), x0
+    for _ in range(L):
+      if rng.random() < 1 / 20:
+        target = rng.uniform(10, 134)
+      if np.isnan(x) or abs(x - target) < 6:
+        a = int(rng.choice([0, 1]))  # NOOP / FIRE
+      else:
+        a = 2 if x < target else 3  # RIGHT / LEFT
+      acts.append(a)
+      self.step(a)
+      x = self.pos()[0]
+    self.load(s)
+    return np.array(acts)
 
   def __init__(self, seed):
     import ale_py
@@ -234,7 +262,7 @@ def replay_windows(directory, L, count, rng, discrete, n):
     if first[s + 1:s + L].any():
       continue
     w = a[s:s + L]
-    out.append(w.astype(int) if discrete else w.reshape(L, n).astype(float))
+    out.append(w.astype(int) if discrete else np.clip(w.reshape(L, n).astype(float), -1, 1))  # what the env ran
   return out
 
 
@@ -263,8 +291,7 @@ def sequences(env, L, count, rng):
   if env.name == 'antmaze':
     return [smooth_random(L, env.n, rng) for _ in range(count)]
   if env.name == 'breakout':
-    return [sticky_random(L, 4, rng, weights=[.1, .1, .4, .4])
-            for _ in range(count)]
+    return [env.scripted(L, rng) for _ in range(count)]
   if env.name == 'crafter':
     w = np.full(17, 0.2 / 12)
     w[1:5] = 0.2  # mostly movement
@@ -276,9 +303,11 @@ def sequences(env, L, count, rng):
 
 # ------------------------------------------------------------------- rollout
 
-def rollout(env, state, acts):
+def rollout(env, state, acts, start_pos):
+  # start_pos is read at save time: some envs (ALE screen) only refresh
+  # their observation on the next step after a restore.
   env.load(state)
-  path = [env.pos()]
+  path = [start_pos]
   for a in acts:
     env.step(a)
     path.append(env.pos())
@@ -288,26 +317,29 @@ def rollout(env, state, acts):
 def run_env(name, lengths, starts, K, M, seed, warmup):
   rng = np.random.default_rng(seed)
   env = ENVS[name](seed)
-  rec = []
+  rec, bgs = [], []
   for si in range(starts):
     # Start states: warm up with the env's own action source.
     for a in sequences(env, warmup, 1, rng)[0]:
       env.step(a)
     state = env.save()
+    start_pos = env.pos()
+    bgs.append(env.bg())  # per start: Crafter makes a new world on reset
     for L in lengths:
       for real in sequences(env, L, 1, rng):
         X = macro.one_hot(real, env.n) if env.discrete else real
         C = macro.encode(X, M)
-        rp = rollout(env, state, real)
+        rp = rollout(env, state, real, start_pos)
         # Continuous decodings spread by what the macro drops: the per-dim
         # rms of (real - decoded) at this length (0 for L <= M).
-        noise = 0.0 if env.discrete else np.sqrt(
+        noise = 0.0 if (env.discrete or L <= M) else np.sqrt(
             ((real - macro.decode(C, L)) ** 2).mean(0))
         samples, paths, agree = [], [], []
         for _ in range(K):
-          s = macro.sample(C, L, rng, env.discrete, kappa=10.0, noise=noise)
+          s = macro.sample(C, L, rng, env.discrete, kappa=10.0, noise=noise,
+                            coherent=COHERENT)
           samples.append(s)
-          paths.append(rollout(env, state, s))
+          paths.append(rollout(env, state, s, start_pos))
           m = min(len(s), L)
           if env.discrete:
             agree.append(float((s[:m] == real[:m]).mean()))
@@ -319,6 +351,7 @@ def run_env(name, lengths, starts, K, M, seed, warmup):
                         err=err, disp=float(np.linalg.norm(rp[-1] - rp[0])),
                         agree=agree, bin=macro.bin_of(L, M)))
     env.load(state)
+  env.bgs = bgs
   return env, rec
 
 
@@ -343,8 +376,8 @@ def save_env(env, rec, lengths, M, out):
       'disp': np.array([r['disp'] for r in rec]),
       'agree': np.array([r['agree'] for r in rec]),
   }
-  for k, v in env.bg().items():
-    data['bg_' + k] = v
+  for k in env.bgs[0]:
+    data['bg_' + k] = np.stack([b[k] for b in env.bgs])  # [starts, ...]
   np.savez_compressed(out / f'stage1_{env.name}.npz', **data)
 
 
@@ -358,7 +391,10 @@ def main():
   p.add_argument('--M', type=int, default=8)
   p.add_argument('--warmup', type=int, default=40)
   p.add_argument('--seed', type=int, default=0)
+  p.add_argument('--coherent', action='store_true')
   args = p.parse_args()
+  global COHERENT
+  COHERENT = args.coherent
   out = pathlib.Path(args.out)
   out.mkdir(parents=True, exist_ok=True)
   lengths = [int(x) for x in args.lengths.split(',')]
