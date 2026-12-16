@@ -661,6 +661,9 @@ defaults:
     # Fix (2026-12-16): don't divide bounded_normal's per-element entropy range
     # by the action dim again (hrl/losses.py). Off = old behaviour.
     worker_actent_fix_perelem: False
+    # Fix 4 (2026-12-16): worker policy loss by backprop through imagination
+    # (Director actor_grad_cont: backprop), gradient routed to the worker only.
+    wkr_backprop: False
     # Rao's quadratic entropy on the manager's skill head. Entropy fixes how
     # MUCH mass the manager spreads; Rao fixes how far apart, along the ordered
     # SOM codebook, the classes carrying it are. Q = sum_{a,b} p_a p_b d(a,b),
@@ -2476,3 +2479,18 @@ fix_loconav_onecam:
 # The entropy range (bounded_normal minent) follows minstd automatically.
 fix_wkr_minstd:
   agent.policy.minstd: 0.03
+
+
+# Fix 4: train the continuous worker by backprop through the world model, as
+# TF Director (configs.yaml actor_grad_cont: backprop; only the manager uses
+# REINFORCE, hierarchy.py:35). Ours was REINFORCE-only. See agent
+# ``_wkr_backprop_loss`` for how the gradient is kept off the world model.
+fix_wkr_backprop:
+  agent.wkr_backprop: True
+
+# 2026-12-16: turn the goal-reached test off (holds always run to the cap),
+# layered last on our agent. The robot work found the reach test slowed
+# learning (balance 8/8 seeds with it off vs 3/6 on). On ant maze ~19% of our
+# holds end by "reached".
+goal_reach_off:
+  agent.goal_reach_frac: 0.0

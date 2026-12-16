@@ -743,6 +743,7 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
           getattr(config, 'worker_actent_perdim', True))
       self.worker_actent_fix_perelem = bool(
           getattr(config, 'worker_actent_fix_perelem', False))
+      self.wkr_backprop = bool(getattr(config, 'wkr_backprop', False))
 
       def wkr_actent_shape(space):
         # `space.shape` IS the per-dimension entropy shape here, discrete or
@@ -1457,6 +1458,84 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
         {k: data[k][:, -1] for k in self.act_space},
         mgr_skill, mgr_step)
     return carry, outs, metrics
+
+  def _wkr_backprop_loss(self, starts, first, H, hist_seed, kwargs_wkr):
+    """Worker policy loss by backprop through imagination (Director
+    ``actor_grad_cont: backprop``), with the gradient routed to ``self.pol``.
+
+    One loss feeds one gradient over every module here, so a pathwise actor
+    objective would also move the world model and the critics. Director avoids
+    that with a separate optimizer per network. We re-run the rollout from the
+    same start states inside ``nj.pure`` on a copy of the state in which every
+    entry except the policy's parameters is stop-gradiented: activations stay
+    differentiable (return -> states -> actions -> policy), parameters other
+    than the policy's get no gradient. Side effects of the re-run (counts,
+    normalizer stats) are discarded.
+    """
+    assert not (self.goal_shaped or self.goal_deadline or self.mgr_instr
+                or getattr(self, 'goal_mask_groups', 0)
+                or getattr(self, 'mgr_attn_groups', 0)), (
+        'wkr_backprop supports the plain cosine-match worker reward only')
+    assert not any(v.discrete for v in self.act_space.values()), (
+        'wkr_backprop is for continuous actions (Director keeps REINFORCE '
+        'for discrete ones)')
+    prefix = self.pol.path + '/'
+    ctx = nj.context()
+    state = {k: (v if k.startswith(prefix) else jax.tree.map(sg, v))
+             for k, v in ctx.items()}
+    kw = {k: v for k, v in kwargs_wkr.items()
+          if k not in ('boot_value', 'boot_slowvalue', 'boot_zero',
+                       'skill_window', 'update')}
+    K = self.manager_sample_freq
+
+    def inner(starts, first, hist_seed):
+      feat, prevact, skills, _, switch, cds = self._imagine_with_manager(
+          starts, H, False, hist_seed=hist_seed)
+      feat = concat([sg(first), feat], 1)
+      last_feat = jax.tree.map(lambda x: x[:, -1], feat)
+      last_skill = jax.tree.map(lambda x: x[:, -1], skills)
+      last_goal = sg(self._goal_from_skill(
+          jax.tree.map(sg, last_skill), bdims=1))
+      lastact = sample(self.pol(self._feat_goal2tensor(
+          last_feat, self._wkr_goal_in(last_goal, last_skill),
+          countdown=self._countdown_norm(cds[:, -1])), 1))
+      act = concat([prevact, jax.tree.map(lambda x: x[:, None], lastact)], 1)
+      goals = sg(self._goals_from_skills(jax.tree.map(sg, skills), bdims=2))
+      deter = self.feat2deter(feat)
+      feat_goal = self._feat_goal2tensor(
+          feat, self._wkr_goal_in(goals, skills),
+          countdown=self._countdown_norm(cds))
+      extra = {}
+      if self.variable_goal_length and self.goal_smdp:
+        prev = lambda x: jnp.concatenate([x[:, :1], x[:, :-1]], 1)
+        goals_rew = prev(goals)
+        skills_prev = jax.tree.map(prev, skills)
+        cd_prev = jnp.where(f32(switch) > 0.5, 0, cds)
+        fg_prev = self._feat_goal2tensor(
+            feat, self._wkr_goal_in(goals_rew, skills_prev),
+            countdown=self._countdown_norm(cd_prev))
+        extra = dict(boot_value=self.wkr_goal_val(fg_prev, 2),
+                     boot_slowvalue=self.wkr_goal_slowval(fg_prev, 2))
+      else:
+        goals_rew = goals
+      rew = imag_reward_pad(goal_reward_cosine_max(goals_rew, deter)[:, 1:])
+      con = self.con(self.feat2tensor(feat), 2).prob(1)
+      los, _, mets = imag_loss_wkr(
+          act, rew, con,
+          self.pol(feat_goal, 2),
+          self.wkr_goal_val(feat_goal, 2),
+          self.wkr_goal_slowval(feat_goal, 2),
+          self.wkr_goal_retnorm, self.wkr_goal_valnorm, self.wkr_goal_advnorm,
+          update=False, backprop=True,
+          skill_window=(switch if self.variable_goal_length else K),
+          **kw, **extra)
+      return los['wkr_policy'], {
+          'rew': rew[:, 1:].mean(), 'loss': los['wkr_policy'].mean()}
+
+    _, out = nj.pure(inner, nested=True)(
+        state, starts, first, hist_seed, seed=nj.seed(),
+        create=False, modify=True, ignore=True)
+    return out
 
   def _flat_ac_loss(
       self, obs, repfeat, tokens, dyn_entries, dyn_carry, losses, metrics,
@@ -2518,6 +2597,14 @@ class Agent(ManagerMixin, GoalCodeMixin, ReportMixin, embodied.jax.Agent):
       losses.update({k: v.mean(1).reshape((B, K_imag)) for k, v in los_wkr.items()})
       boot_goal_full = imgloss_wkr_out['wkr_goal_ret'][:, 0].reshape(B, K_imag)
     metrics.update(mets_wkr)
+    if getattr(self, 'wkr_backprop', False):
+      # Fix 4 (2026-12-16): Director trains the continuous worker by backprop
+      # through the world model. Replace the REINFORCE policy loss computed
+      # above (its critic loss, entropy-controller update and metrics stay).
+      bp_loss, bp_mets = self._wkr_backprop_loss(
+          starts, first, H, hist_seed, kwargs_wkr)
+      losses['wkr_policy'] = bp_loss.mean(1).reshape((B, K_imag))
+      metrics.update({f'wkr_bp/{k}': v for k, v in bp_mets.items()})
 
     replay_prio = None
     # --- Optional replay value loss (tail of real sequence + imag bootstrap) ---

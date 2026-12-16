@@ -52,6 +52,7 @@ def imag_loss_wkr(
     wkr_actent_adapter=None,
     wkr_actent_perdim=True,
     wkr_actent_fix_perelem=False,
+    backprop=False,
     boot_value=None,
     boot_slowvalue=None,
     boot_zero=None,
@@ -160,9 +161,19 @@ def imag_loss_wkr(
     # it enters with the opposite sign to the fixed-coefficient bonus below.
     wkr_ent_term = -sum(terms)
 
-  # REINFORCE with the scaled advantage plus the entropy term above.
-  wkr_goal_policy_loss = w * -(
-      wkr_logpi * sg(wkr_goal_adv_normed) + wkr_ent_term)
+  if backprop:
+    # Director ``actor_grad_cont: backprop`` (TF agent.py:348, loss = -score):
+    # the return itself is the objective and its gradient flows back through
+    # the imagined dynamics into the actions. The caller must route this
+    # gradient to the policy only (agent ``_wkr_backprop_loss`` freezes every
+    # other module). The baseline is dropped: it would also carry a pathwise
+    # gradient, and as a constant it does not change the expectation.
+    wkr_goal_policy_loss = w * -(
+        wkr_goal_ret / sg(wkr_goal_rscale) + wkr_ent_term)
+  else:
+    # REINFORCE with the scaled advantage plus the entropy term above.
+    wkr_goal_policy_loss = w * -(
+        wkr_logpi * sg(wkr_goal_adv_normed) + wkr_ent_term)
 
   losses['wkr_policy'] = wkr_goal_policy_loss
 
