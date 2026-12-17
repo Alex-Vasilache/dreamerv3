@@ -1,0 +1,10 @@
+director atari_breakout 0 h3175 director_og pubmatch dir_atari
+director atari_montezuma_revenge 0 h3176 director_og pubmatch dir_atari
+director atari_breakout 1 h3177 director_og pubmatch dir_atari
+director atari_montezuma_revenge 1 h3178 director_og pubmatch dir_atari
+director atari_breakout 2 h3179 director_og pubmatch dir_atari
+director atari_montezuma_revenge 2 h3180 director_og pubmatch dir_atari
+director atari_breakout 3 h3181 director_og pubmatch dir_atari
+director atari_montezuma_revenge 3 h3182 director_og pubmatch dir_atari
+director atari_breakout 4 h3183 director_og pubmatch dir_atari
+director atari_montezuma_revenge 4 h3184 director_og pubmatch dir_atari

@@ -2435,6 +2435,11 @@ dir_atari:
   env.atari.size: [64, 64]
   run.steps: 5e7
 
+# 2026-12-17 finals: Ant Maze XL at 8M steps. Published Director is at ~10 on XL
+# at 4M and only solves it at ~5-6M (Fig. 4), so a 4M run cannot show it.
+steps8m:
+  run.steps: 8e6
+
 # 2026-12-14 RSS Stage-2 promise: single-factor (leave-one-out) ablations of
 # W = director_og wkr_ent_fixed wkr_v3 (+ wkr_lr4e5 = W's lr in the paper).
 # Each block is wkr_v3 with exactly one of its four settings removed, so it

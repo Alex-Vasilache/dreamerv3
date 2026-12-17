@@ -1,0 +1,15 @@
+dreamerv3 loconav_ant_maze_m 0 h3000 pubmatch
+dreamerv3 loconav_ant_maze_l 0 h3001 pubmatch
+dreamerv3 loconav_ant_maze_xl 0 h3002 pubmatch steps8m
+dreamerv3 loconav_ant_maze_m 1 h3003 pubmatch
+dreamerv3 loconav_ant_maze_l 1 h3004 pubmatch
+dreamerv3 loconav_ant_maze_xl 1 h3005 pubmatch steps8m
+dreamerv3 loconav_ant_maze_m 2 h3006 pubmatch
+dreamerv3 loconav_ant_maze_l 2 h3007 pubmatch
+dreamerv3 loconav_ant_maze_xl 2 h3008 pubmatch steps8m
+dreamerv3 loconav_ant_maze_m 3 h3009 pubmatch
+dreamerv3 loconav_ant_maze_l 3 h3010 pubmatch
+dreamerv3 loconav_ant_maze_xl 3 h3011 pubmatch steps8m
+dreamerv3 loconav_ant_maze_m 4 h3012 pubmatch
+dreamerv3 loconav_ant_maze_l 4 h3013 pubmatch
+dreamerv3 loconav_ant_maze_xl 4 h3014 pubmatch steps8m

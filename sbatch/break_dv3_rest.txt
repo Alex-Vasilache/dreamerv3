@@ -1,0 +1,35 @@
+dreamerv3 atari_breakout 0 h3015 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 0 h3016 pubmatch dir_atari
+dreamerv3 crafter_reward 0 h3017 pubmatch
+dreamerv3 dmc_reacher_hard 0 h3018 pubmatch
+dreamerv3 dmc_pendulum_swingup 0 h3019 pubmatch
+dreamerv3 dmc_quadruped_run 0 h3020 pubmatch
+dreamerv3 dmc_walker_run 0 h3021 pubmatch
+dreamerv3 atari_breakout 1 h3022 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 1 h3023 pubmatch dir_atari
+dreamerv3 crafter_reward 1 h3024 pubmatch
+dreamerv3 dmc_reacher_hard 1 h3025 pubmatch
+dreamerv3 dmc_pendulum_swingup 1 h3026 pubmatch
+dreamerv3 dmc_quadruped_run 1 h3027 pubmatch
+dreamerv3 dmc_walker_run 1 h3028 pubmatch
+dreamerv3 atari_breakout 2 h3029 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 2 h3030 pubmatch dir_atari
+dreamerv3 crafter_reward 2 h3031 pubmatch
+dreamerv3 dmc_reacher_hard 2 h3032 pubmatch
+dreamerv3 dmc_pendulum_swingup 2 h3033 pubmatch
+dreamerv3 dmc_quadruped_run 2 h3034 pubmatch
+dreamerv3 dmc_walker_run 2 h3035 pubmatch
+dreamerv3 atari_breakout 3 h3036 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 3 h3037 pubmatch dir_atari
+dreamerv3 crafter_reward 3 h3038 pubmatch
+dreamerv3 dmc_reacher_hard 3 h3039 pubmatch
+dreamerv3 dmc_pendulum_swingup 3 h3040 pubmatch
+dreamerv3 dmc_quadruped_run 3 h3041 pubmatch
+dreamerv3 dmc_walker_run 3 h3042 pubmatch
+dreamerv3 atari_breakout 4 h3043 pubmatch dir_atari
+dreamerv3 atari_montezuma_revenge 4 h3044 pubmatch dir_atari
+dreamerv3 crafter_reward 4 h3045 pubmatch
+dreamerv3 dmc_reacher_hard 4 h3046 pubmatch
+dreamerv3 dmc_pendulum_swingup 4 h3047 pubmatch
+dreamerv3 dmc_quadruped_run 4 h3048 pubmatch
+dreamerv3 dmc_walker_run 4 h3049 pubmatch
