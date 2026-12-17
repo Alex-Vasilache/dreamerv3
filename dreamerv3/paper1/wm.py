@@ -5,6 +5,7 @@
   carry, act, feat = wm.step(carry, obs)            # filter + own policy
   carry, feat = wm.watch(carry, obs, act)           # filter, actions from outside
   feats = wm.imagine(dyn, acts)                     # open loop, true actions
+  deter, stoch = wm.filter(obs, act, dyn0)          # whole replay clips
 
 feat = dict(deter [B, D], stoch [B, S, C]) as float32 numpy.
 """
@@ -104,6 +105,18 @@ class WM:
                                      training=False)
       return ff(feat)
 
+    def filt(obs, act, dyn0):
+      # obs, act: [B, T, ...]; act[t] is taken at obs[t]. dyn0: start state.
+      B = obs['is_first'].shape[0]
+      enc_c, _, _, zero = model.init_policy(B)
+      prev = {k: jnp.concatenate([zero[k][:, None], act[k][:, :-1]], 1)
+              for k in act}
+      reset = obs['is_first']
+      _, _, tokens = model.enc(enc_c, obs, reset, training=False)
+      _, _, feat = model.dyn.observe(dyn0, tokens, prev, reset, training=False)
+      return feat['deter'].astype(jnp.float16), \
+          feat['stoch'].argmax(-1).astype(jnp.uint8)
+
     def init(dummy):
       return model.init_policy(self.B)
 
@@ -113,6 +126,7 @@ class WM:
 
     self._step, self._watch = jitp(step), jitp(watch)
     self._imagine, self._initf = jitp(imagine), init
+    self._filter = jitp(filt)
     self._init = {}
     self.seed = 0
 
@@ -148,3 +162,10 @@ class WM:
     acts = {k: self.jnp.asarray(v) for k, v in acts.items()}
     out = self._imagine(self.state, self._seed(), dyn, acts)
     return {k: np.asarray(v) for k, v in out.items()}
+
+  def filter(self, obs, act, dyn0):
+    """Posterior states for replay clips: deter [B,T,D] f16, stoch [B,T,S] u8."""
+    act = {k: self.jnp.asarray(v) for k, v in act.items()}
+    dyn0 = {k: self.jnp.asarray(v) for k, v in dyn0.items()}
+    d, s = self._filter(self.state, self._seed(), self._obs(obs), act, dyn0)
+    return np.asarray(d), np.asarray(s)
