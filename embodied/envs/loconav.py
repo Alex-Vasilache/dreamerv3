@@ -16,7 +16,7 @@ class LocoNav(embodied.Env):
 
   def __init__(
       self, name, repeat=1, size=(64, 64), camera=-1, again=False,
-      termination=False, weaker=1.0, image=True):
+      termination=False, weaker=1.0, image=True, explore=0.0):
     if name.endswith('hz'):
       name, freq = name.rsplit('_', 1)
       freq = int(freq.strip('hz'))
@@ -56,6 +56,10 @@ class LocoNav(embodied.Env):
     self._env = dmc.DMC(env, repeat, size=size, camera=camera, image=image)
     self._visited = None
     self._weaker = weaker
+    # Data collection: > 0 adds +1 reward for every floor cell of this size
+    # (metres) the walker enters for the first time in the episode.
+    self._explore = float(explore)
+    self._cells = set()
 
   @property
   def obs_space(self):
@@ -75,10 +79,16 @@ class LocoNav(embodied.Env):
       obs = self._env.step(action)
     if obs['is_first']:
       self._visited = set()
+      self._cells = set()
     global_pos = self._walker.get_pose(
         self._env._dmenv._physics)[0].reshape(-1)
     self._visited.add(tuple(np.round(global_pos[:2]).astype(int).tolist()))
     obs['log/coverage'] = np.int32(len(self._visited))
+    if self._explore:
+      cell = tuple(np.floor(global_pos[:2] / self._explore).astype(int).tolist())
+      if not obs['is_first'] and cell not in self._cells:
+        obs['reward'] = np.float32(obs['reward'] + 1.0)
+      self._cells.add(cell)
     return obs
 
   def _make_walker(self, name):
