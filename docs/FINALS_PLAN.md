@@ -1,3 +1,34 @@
+# Christmas-break finals (launched 2026-12-17, supersedes the arrays below)
+
+The 12-14 arrays were cancelled on 12-16 for the ant maze bug hunt; this is the relaunch, agreed with the user on 12-17. The user is away until 2027-01-12.
+The arms, tasks and aggregation rules below still hold. What changed:
+
+- **Code is frozen** in the worktree `code/dreamerv3_finals` (detached). Launcher `sbatch/run_finals.sbatch`, job lists `sbatch/break_*.txt` from `tools/finals/gen_break_params.py`, h3000-h3260.
+- **GPUs:** 8 A100 (Director and ours) and 8 V100 (DreamerV3; the HRL arms do not fit on 16 GB).
+- **Maze XL runs 8M steps.** Published Director is at ~10 on XL at 4M and solves it at 5-6M. Score window for XL: 7.2-8M, and the paper curve at the same steps.
+- **Director is rerun on cartpole, cheetah and hopper:** its worker-entropy normalization was fixed on 12-16 (continuous actions only).
+- **Manager horizon of our agent (rule fixed before the results):** "solved" = over the last 10% of the budget, mean return >= 500 and at least half the episodes reach the goal. 800 is used if it solves at least 3 more of its 8 runs (Maze S + M, array 4878530) than 100 does, otherwise 100. One setting for all tasks. If 800 wins, our agent is rerun on the six older tasks. Known risk: on pin pad six (12-09) TD-PER alone solved 5/7 and TD-PER + 800 1/8.
+- **If no seed of ours solves Maze M,** our Maze M/L/XL rows stay held until the cause is found (user: do not skip L/XL; no episode-ending-on-flip tests). Director's L/XL rows stay held until Director or ours solves M.
+- **RSS ablations (due end of February)** start after 01-12.
+
+| array | name | rows |
+|---|---|---|
+| 4878530 | mhz (horizon test) | 16 |
+| 4878842 | dv3_maze | 15 |
+| 4878843 | dv3_rest (Atari, Crafter, DMC) | 35 |
+| 4878844 | dv3_late_maze (seeds 5-9) | 15 |
+| 4878845 | dv3_late_rest (seeds 5-9, incl. the older six) | 55 |
+| 4878855 | og_mazem | 5 |
+| 4878856 | og_rest (Crafter, DMC, older DMC) | 40 |
+| 4878857 | og_atari | 10 |
+| 4878858 | og_mazelxl (held) | 10 |
+| by the watcher | ours_{mazem,mazelxl,rest,atari,old} | 46-76 |
+
+**Supervision without Claude:** cron on saion-login1 (:07 and :37) runs `/work/DoyaU/vasilache/work/finals_watch/watch.py` (copy of `tools/finals/watch.py`). It resumes failed, OOM (1.4x memory) and short rows up to 3 times, requeues rows silent for 3h, takes the horizon decision and submits our arrays. It deletes nothing.
+Files there: `last_pass.txt`, `watch.log` (events), `decision.json`, `arrays.tsv`, `tries.json`. Stop it with `crontab -r`.
+
+---
+
 # Finals benchmark (launched 2026-12-14, due 2027-01-12)
 
 Agreed with the user on 2026-12-14.
