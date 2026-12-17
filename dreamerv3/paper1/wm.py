@@ -117,6 +117,15 @@ class WM:
       return feat['deter'].astype(jnp.float16), \
           feat['stoch'].argmax(-1).astype(jnp.uint8)
 
+    def decode(deter, stoch):
+      # deter [B, D], stoch [B, S, C] (one-hot or probabilities) -> images 0..1
+      B = deter.shape[0]
+      dec_c = model.init_policy(B)[2]
+      _, _, rec = model.dec(dec_c, dict(deter=deter, stoch=stoch),
+                            jnp.zeros(B, bool), training=False, single=True)
+      return {k: f32(v.pred()) for k, v in rec.items()
+              if len(self.obs_space[k].shape) == 3}
+
     def init(dummy):
       return model.init_policy(self.B)
 
@@ -127,6 +136,7 @@ class WM:
     self._step, self._watch = jitp(step), jitp(watch)
     self._imagine, self._initf = jitp(imagine), init
     self._filter = jitp(filt)
+    self._decode = jitp(decode)
     self._init = {}
     self.seed = 0
 
@@ -169,3 +179,16 @@ class WM:
     dyn0 = {k: self.jnp.asarray(v) for k, v in dyn0.items()}
     d, s = self._filter(self.state, self._seed(), self._obs(obs), act, dyn0)
     return np.asarray(d), np.asarray(s)
+
+  def decode(self, deter, stoch, batch=256):
+    """States -> decoded images {key: [N, H, W, C] in 0..1}."""
+    out = []
+    for i in range(0, len(deter), batch):
+      h, z = deter[i:i + batch], stoch[i:i + batch]
+      pad = batch - len(h)  # fixed batch: one compile
+      h = np.pad(h, ((0, pad), (0, 0)), 'edge').astype(np.float32)
+      z = np.pad(z, ((0, pad), (0, 0), (0, 0)), 'edge').astype(np.float32)
+      o = self._decode(self.state, self._seed(), self.jnp.asarray(h),
+                       self.jnp.asarray(z))
+      out.append({k: np.asarray(v)[:batch - pad] for k, v in o.items()})
+    return {k: np.concatenate([o[k] for o in out]) for k in out[0]}
