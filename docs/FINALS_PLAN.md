@@ -25,6 +25,7 @@ The arms, tasks and aggregation rules below still hold. What changed:
 | by the watcher | ours_{mazem,mazelxl,rest,atari,old} | 46-76 |
 
 **Supervision without Claude:** cron on saion-login1 (:07 and :37) runs `/work/DoyaU/vasilache/work/finals_watch/watch.py` (copy of `tools/finals/watch.py`). It resumes failed, OOM (1.4x memory) and short rows up to 3 times, requeues rows silent for 3h, takes the horizon decision and submits our arrays. It deletes nothing.
+Logged Atari steps are frames (4 per agent step), so a finished Atari run reads 200M.
 Files there: `last_pass.txt`, `watch.log` (events), `decision.json`, `arrays.tsv`, `tries.json`. Stop it with `crontab -r`.
 
 ---

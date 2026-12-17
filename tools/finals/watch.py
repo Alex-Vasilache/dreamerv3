@@ -129,7 +129,8 @@ def run_dir(row, aid, i):
 
 
 def target(row):
-  return 5e7 if 'dir_atari' in row else 8e6 if 'steps8m' in row else 4e6
+  # Logged steps are env frames: 50M Atari agent steps x action repeat 4.
+  return 2e8 if 'dir_atari' in row else 8e6 if 'steps8m' in row else 4e6
 
 
 def scores(d):
