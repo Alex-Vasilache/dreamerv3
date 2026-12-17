@@ -305,6 +305,11 @@ def step_rollouts(wm, te, bs, ts, K):
   return np.stack(H), np.stack(Z)
 
 
+def softmax(x):
+  x = np.exp(x - x.max(-1, keepdims=True))
+  return x / x.sum(-1, keepdims=True)
+
+
 def boot_ratio(a, b, groups, n=2000, seed=0):
   """95% CI of mean(a) / mean(b), resampling whole test envs."""
   rng = np.random.default_rng(seed)
@@ -348,6 +353,11 @@ def evaluate(env, jump, te, P, starts, roll, sd):
         step=np.mean([stage0.errors(env, p, Y) for p in ps], 0),
         step_mean=stage0.errors(env, ps.mean(0), Y),
         post=stage0.errors(env, P(X(h1, z1)), Y),
+        # where the jump's error sits: in its h, in its z, or in the argmax
+        jump_h_real_z=stage0.errors(env, P(X(jh, z1)), Y),
+        real_h_jump_z=stage0.errors(env, P(X(h1, jz)), Y),
+        jump_soft_z=stage0.errors(env, P(np.concatenate(
+            [jh, softmax(jl).reshape(len(jh), -1)], -1)), Y),
         stay=stage0.errors(env, P(X(h0, z0)), Y))
     nm = lambda h: (((np.asarray(h, np.float32) - h1) / sd) ** 2).mean(-1)
     lat = dict(jump=nm(jh), step=np.mean([nm(h) for h in sh], 0),
@@ -386,6 +396,7 @@ def main():
   p.add_argument('--testB', type=int, default=32)
   p.add_argument('--testT', type=int, default=1500)
   p.add_argument('--seed', type=int, default=0)
+  p.add_argument('--load', default='', help='evaluate a saved run directory')
   a = p.parse_args()
   os.makedirs(a.out, exist_ok=True)
   from dreamerv3.paper1.wm import WM
@@ -418,7 +429,12 @@ def main():
     print(f'== {a.env} {kind}', flush=True)
     J = Jump(kind, tr['deter'].shape[-1], tr['stoch'].shape[-1],
              int(te['classes']), tr['avec'].shape[-1], mean, sd, seed=a.seed)
-    hist = J.fit(tr, a.steps, seed=a.seed)
+    if a.load:
+      with open(f'{a.load}/stage2_{a.env}_{kind}_s{a.seed}.pkl', 'rb') as f:
+        J.params = pickle.load(f)['params']
+      hist = []
+    else:
+      hist = J.fit(tr, a.steps, seed=a.seed)
     res = dict(env=a.env, run=a.run, input=kind, args=vars(a), hist=hist,
                L=evaluate(a.env, J, te, P, (bs, ts, room[bs, ts]), roll, sd))
     name = f'{a.out}/stage2_{a.env}_{kind}_s{a.seed}'
