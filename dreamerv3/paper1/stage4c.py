@@ -33,6 +33,9 @@ def main():
   p.add_argument('--out', required=True)
   p.add_argument('--chunks', type=int, default=1000, help='as in stage 3')
   p.add_argument('--extra', type=int, default=1500, help='max unseen chunks')
+  p.add_argument('--unseen', default='',
+                 help='held-out chunks from split.py instead of older replay')
+  p.add_argument('--kind', default='macro', help='macro or raw (exact actions)')
   p.add_argument('--steps', default='3000,10000,30000')
   p.add_argument('--n', type=int, default=2048)
   p.add_argument('--seed', type=int, default=0)
@@ -40,30 +43,33 @@ def main():
   os.makedirs(a.out, exist_ok=True)
   from dreamerv3.paper1.wm import WM
   wm = WM(a.run)
-  full = [f for f in os.listdir(stage2.replay_dir(a.run))
-          if f.endswith('-1024.npz')]
-  total = min(len(full), a.chunks + a.extra) // 8 * 8
-  new = stage2.replay_states(wm, a.run, total)
-  ld = lambda f: {k: v for k, v in np.load(f'{a.model}/{f}').items()}
-  tr = ld(f'train_{a.env}_c{a.chunks}.npz')
-  te = ld(f'test_{a.env}_32x1500.npz')
-  # the newest chunks must be exactly stage 3's training set, the rest unseen
+  ld = lambda f: {k: v for k, v in np.load(f).items()}
+  tr = ld(f'{a.model}/train_{a.env}_c{a.chunks}.npz')
+  te = ld(f'{a.model}/test_{a.env}_32x1500.npz')
   N = len(tr['first'])
-  assert np.array_equal(new['action'][-N:], tr['action'])
-  new = {k: v[:-N] for k, v in new.items()}
+  if a.unseen:
+    new = ld(a.unseen)
+  else:
+    full = [f for f in os.listdir(stage2.replay_dir(a.run))
+            if f.endswith('-1024.npz')]
+    total = min(len(full), a.chunks + a.extra) // 8 * 8
+    new = stage2.replay_states(wm, a.run, total)
+    # the newest chunks must be exactly stage 3's training set, the rest unseen
+    assert np.array_equal(new['action'][-N:], tr['action'])
+    new = {k: v[:-N] for k, v in new.items()}
   va = {k: v[:max(1, N // 20)] for k, v in tr.items()}  # stage 3's held-out
   del tr
   print('unseen chunks', len(new['first']), 'selection', len(va['first']))
   for d in (new, te, va):
     d['avec'] = stage2.action_vec(a.env, d['action'])
-  with open(f'{a.model}/stage2_{a.env}_macro_s{a.seed}.pkl', 'rb') as f:
+  with open(f'{a.model}/stage2_{a.env}_{a.kind}_s{a.seed}.pkl', 'rb') as f:
     ck = pickle.load(f)
   sd = np.asarray(ck['sd'], np.float32)
   res = dict(env=a.env, args=vars(a), unseen=len(new['first']), tried={})
   best = None
   for steps in map(int, a.steps.split(',')):
     J = stage4.SigmaJump(
-        ck['params'], 'macro', new['deter'].shape[-1], new['stoch'].shape[-1],
+        ck['params'], a.kind, new['deter'].shape[-1], new['stoch'].shape[-1],
         int(te['classes']), new['avec'].shape[-1], ck['mean'], sd, seed=a.seed)
     hist = J.fit(new, steps, seed=a.seed)
     sel, _ = stage4.calibration(J, va, va, sd, a.n)
@@ -73,7 +79,8 @@ def main():
     if best is None or nll < best[0]:
       best = nll, steps, J
   _, res['steps'], J = best
-  name = f'{a.out}/stage4c_{a.env}_s{a.seed}'
+  name = f'{a.out}/stage4c_{a.env}_s{a.seed}' + (
+      '' if a.kind == 'macro' else '_' + a.kind)
   with open(name + '.pkl', 'wb') as f:
     pickle.dump(J.jax.tree.map(np.asarray, J.params['sig']), f)
   res['L'], curves = stage4.calibration(J, te, va, sd, a.n)
