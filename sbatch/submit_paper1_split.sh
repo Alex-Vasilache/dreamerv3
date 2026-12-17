@@ -3,7 +3,7 @@
 #   ./sbatch/submit_paper1_split.sh "pinpad cartpole ..." [seed]
 set -euo pipefail
 R=/work/DoyaU/vasilache/work; P=$R/paper1; O=$P/split; S=${2:-0}; mkdir -p $O
-sub() { STAGE=$1 ARGS="$3" sbatch --parsable -p ${PART:-gpu-p100} --gres=gpu:1 --exclude=saion-gpu[01,13] ${4:+--dependency=afterok:$4} -J $2 sbatch/run_paper1_stage.sbatch; }
+sub() { STAGE=$1 ARGS="$3" sbatch --parsable -p ${PART:-gpu-p100} --gres=gpu:1 --exclude=saion-gpu[01,09,13] ${4:+--dependency=afterok:$4} -J $2 sbatch/run_paper1_stage.sbatch; }
 for e in $1; do
   src=$P/stage2_diag; c=1000; st=50000
   case $e in

@@ -35,6 +35,8 @@ def main():
   p.add_argument('--extra', type=int, default=1500, help='max unseen chunks')
   p.add_argument('--unseen', default='',
                  help='held-out chunks from split.py instead of older replay')
+  p.add_argument('--guess', default='',
+                 help='stage4b .pkl: take the jointly trained guess from it')
   p.add_argument('--kind', default='macro', help='macro or raw (exact actions)')
   p.add_argument('--steps', default='3000,10000,30000')
   p.add_argument('--n', type=int, default=2048)
@@ -64,6 +66,9 @@ def main():
     d['avec'] = stage2.action_vec(a.env, d['action'])
   with open(f'{a.model}/stage2_{a.env}_{a.kind}_s{a.seed}.pkl', 'rb') as f:
     ck = pickle.load(f)
+  if a.guess:
+    with open(a.guess, 'rb') as f:
+      ck['params'] = pickle.load(f)['mean']
   sd = np.asarray(ck['sd'], np.float32)
   res = dict(env=a.env, args=vars(a), unseen=len(new['first']), tried={})
   best = None
