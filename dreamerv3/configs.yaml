@@ -1092,9 +1092,9 @@ dreamerv3:
 # keeps its meaning if a default later moves.
 director:
   <<: *size6m
-  # Worker action-std floor 0.03 as TF Director (configs.yaml:64); was
-  # DreamerV3's 0.1. Default for every HRL arm since 2026-12-16 (user).
-  agent.policy.minstd: 0.03
+  # Worker action-std floor stays at DreamerV3's 0.1 (TF Director uses 0.03).
+  # 0.03 was the default 12-16 to 12-17 and cost our agent ~9% on Cheetah
+  # (h2029 651 vs h1251-h1259 717); reverted by the user 12-17. Opt-in: fix_wkr_minstd.
   # DreamerV3's dmc_vision cell: 1.1M env steps at replay ratio 256 =
   # ~2.8e8 replayed steps. Wall time is set by gradient count, not env
   # steps, so this is within 10%% of the old 64 x 4M and costs the same.
