@@ -1,0 +1,150 @@
+"""Load a trained plain DreamerV3 world model (use_hrl False) for offline use.
+
+  wm = WM(run_dir)            # run_dir holds logdir/config.yaml + ckpt
+  carry = wm.init(B)
+  carry, act, feat = wm.step(carry, obs)            # filter + own policy
+  carry, feat = wm.watch(carry, obs, act)           # filter, actions from outside
+  feats = wm.imagine(dyn, acts)                     # open loop, true actions
+
+feat = dict(deter [B, D], stoch [B, S, C]) as float32 numpy.
+"""
+
+import os
+import pickle
+import sys
+import pathlib
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+
+def ckpt_file(run, step='latest'):
+  if step == 'latest':
+    ck = os.path.join(run, 'logdir', 'ckpt')
+    if not os.path.isdir(ck):  # jumpy_data_src layout: ckpt/ at top level
+      ck = os.path.join(run, 'ckpt')
+    return os.path.join(ck, open(os.path.join(ck, 'latest')).read().strip(),
+                        'agent.pkl')
+  ms = os.path.join(run, 'logdir', 'ckpt_milestones')
+  return os.path.join(ms, f'{int(step):012d}', 'agent.pkl')
+
+
+def config_file(run):
+  c = os.path.join(run, 'logdir', 'config.yaml')
+  return c if os.path.exists(c) else os.path.join(run, 'config.yaml')
+
+
+class WM:
+
+  def __init__(self, run, step='latest', platform='cuda'):
+    import elements
+    import jax
+    import jax.numpy as jnp
+    import ninjax as nj
+    from embodied.jax import internal
+    from embodied.jax.agent import Options
+    from dreamerv3 import main as dmain
+    from dreamerv3.agent import Agent as AgentCls
+
+    self.jax, self.jnp = jax, jnp
+    config = elements.Config.load(config_file(run))
+    self.config = config
+    setup = {k: v for k, v in config.jax.items()
+             if k not in Options.__dataclass_fields__}
+    setup.update(platform=platform, prealloc=False, transfer_guard=False)
+    internal.setup(**setup)
+
+    env = dmain.make_env(config, 0)
+    self.obs_space = {k: v for k, v in env.obs_space.items()
+                      if not k.startswith('log/')}
+    self.act_space = {k: v for k, v in env.act_space.items() if k != 'reset'}
+    env.close()
+    agent_cfg = elements.Config(
+        **config.agent, logdir=config.logdir, seed=config.seed,
+        jax=config.jax, batch_size=config.batch_size,
+        batch_length=config.batch_length,
+        replay_context=config.replay_context,
+        report_length=config.report_length,
+        replica=config.replica, replicas=config.replicas,
+        train_ratio=config.run.train_ratio, replay_size=config.replay.size)
+    model = object.__new__(AgentCls)
+    model.__init__(self.obs_space, self.act_space, agent_cfg)
+    assert not model.use_hrl, 'plain DreamerV3 checkpoints only'
+    self.model = model
+    with open(ckpt_file(run, step), 'rb') as f:
+      saved = pickle.load(f)['params']
+    self.state = jax.device_put({k: np.asarray(v) for k, v in saved.items()})
+
+    kw = dict(training=False, single=True)
+    f32 = jnp.float32
+    sample = lambda xs: jax.tree.map(lambda x: x.sample(nj.seed()), xs)
+    ff = lambda feat: dict(deter=f32(feat['deter']), stoch=f32(feat['stoch']))
+
+    def observe(carry, obs):
+      enc_c, dyn_c, dec_c, prevact = carry
+      reset = obs['is_first']
+      enc_c, _, tokens = model.enc(enc_c, obs, reset, **kw)
+      dyn_c, _, feat = model.dyn.observe(dyn_c, tokens, prevact, reset, **kw)
+      return enc_c, dyn_c, dec_c, feat
+
+    def step(carry, obs):
+      enc_c, dyn_c, dec_c, feat = observe(carry, obs)
+      act = sample(model.pol(model.feat2tensor(feat), bdims=1))
+      return (enc_c, dyn_c, dec_c, act), act, ff(feat)
+
+    def watch(carry, obs, act):
+      enc_c, dyn_c, dec_c, feat = observe(carry, obs)
+      return (enc_c, dyn_c, dec_c, act), ff(feat)
+
+    def imagine(dyn, acts):
+      # dyn: {deter [B, D], stoch [B, S, C]}; acts: {action [B, L, ...]}
+      _, feat, _ = model.dyn.imagine(dyn, acts, acts['action'].shape[1],
+                                     training=False)
+      return ff(feat)
+
+    def init(dummy):
+      return model.init_policy(self.B)
+
+    def jitp(fn):
+      p = nj.pure(fn)
+      return jax.jit(lambda st, seed, *a: p(st, *a, seed=seed)[1])
+
+    self._step, self._watch = jitp(step), jitp(watch)
+    self._imagine, self._initf = jitp(imagine), init
+    self._init = {}
+    self.seed = 0
+
+  def _seed(self):
+    self.seed += 1
+    return self.jnp.array([self.seed, 0], self.jnp.uint32)
+
+  def init(self, B):
+    if B not in self._init:
+      import ninjax as nj
+      self.B = B
+      p = nj.pure(self._initf)
+      self._init[B] = self.jax.jit(lambda st, seed: p(st, 0, seed=seed)[1])
+    return self._init[B](self.state, self._seed())
+
+  def _obs(self, obs):
+    return {k: self.jnp.asarray(obs[k]) for k in self.obs_space}
+
+  def step(self, carry, obs):
+    carry, act, feat = self._step(self.state, self._seed(), carry,
+                                  self._obs(obs))
+    return carry, {k: np.asarray(v) for k, v in act.items()}, \
+        {k: np.asarray(v) for k, v in feat.items()}
+
+  def watch(self, carry, obs, act):
+    act = {k: self.jnp.asarray(v) for k, v in act.items()}
+    carry, feat = self._watch(self.state, self._seed(), carry,
+                              self._obs(obs), act)
+    return carry, {k: np.asarray(v) for k, v in feat.items()}
+
+  def imagine(self, dyn, acts):
+    dyn = {k: self.jnp.asarray(v) for k, v in dyn.items()}
+    acts = {k: self.jnp.asarray(v) for k, v in acts.items()}
+    out = self._imagine(self.state, self._seed(), dyn, acts)
+    return {k: np.asarray(v) for k, v in out.items()}
