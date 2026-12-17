@@ -46,7 +46,7 @@ defaults:
     dmlab: {size: [64, 64], repeat: 4, episodic: True, use_seed: True}
     minecraft: {size: [64, 64], break_speed: 100.0, logs: False, length: 36000}
     dmc: {size: [64, 64], repeat: 1, proprio: True, image: True, camera: -1}
-    loconav: {size: [64, 64], repeat: 1, camera: -1, image: True}
+    loconav: {size: [64, 64], repeat: 1, camera: -1, image: True, explore: 0.0}
     # Director paper, Sec. 3.1: "Episodes last for 2000 steps and there are
     # no intermediate rewards for activating the pads." Both our pinpad.py
     # and the released Director repo default the constructor to length=10000
