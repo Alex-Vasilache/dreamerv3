@@ -8,8 +8,12 @@ Writes DIR/train_E_c{n}.npz (read by stage2 --chunks n) and DIR/unseen_E.npz
 """
 import argparse
 import os
+import pathlib
+import sys
 
 import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 p = argparse.ArgumentParser()
 p.add_argument('--env', required=True)
@@ -17,9 +21,16 @@ p.add_argument('--src', required=True)
 p.add_argument('--out', required=True)
 p.add_argument('--chunks', type=int, required=True)
 p.add_argument('--frac', type=float, default=0.2)
+p.add_argument('--run', default='', help='make the source file from this run if missing')
 a = p.parse_args()
 os.makedirs(a.out, exist_ok=True)
-with np.load(f'{a.src}/train_{a.env}_c{a.chunks}.npz') as z:
+src = f'{a.src}/train_{a.env}_c{a.chunks}.npz'
+if not os.path.exists(src):
+  from dreamerv3.paper1 import stage2
+  from dreamerv3.paper1.wm import WM
+  os.makedirs(a.src, exist_ok=True)
+  stage2.cached(src, lambda: stage2.replay_states(WM(a.run), a.run, a.chunks))
+with np.load(src) as z:
   d = {k: z[k] for k in z.files}
 B = len(d['first'])
 assert all(len(v) == B for v in d.values() if np.ndim(v)), 'chunk axis'
@@ -31,6 +42,6 @@ for name, idx in ((f'unseen_{a.env}', perm[:m]),
            **{k: v[idx] if np.ndim(v) else v for k, v in d.items()})
   print(name, len(idx), flush=True)
 test = f'test_{a.env}_32x1500.npz'
-if not os.path.exists(f'{a.out}/{test}'):
+if os.path.exists(f'{a.src}/{test}') and not os.path.exists(f'{a.out}/{test}'):
   os.link(f'{a.src}/{test}', f'{a.out}/{test}')
 print('DONE')
