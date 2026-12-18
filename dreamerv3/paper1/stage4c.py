@@ -70,6 +70,7 @@ def main():
     with open(a.guess, 'rb') as f:
       ck['params'] = pickle.load(f)['mean']
   sd = np.asarray(ck['sd'], np.float32)
+  stage2.M = int(ck.get('M', 8))  # macro size the guess was trained with
   res = dict(env=a.env, args=vars(a), unseen=len(new['first']), tried={})
   best = None
   for steps in map(int, a.steps.split(',')):

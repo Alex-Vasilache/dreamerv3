@@ -397,7 +397,11 @@ def main():
   p.add_argument('--testT', type=int, default=1500)
   p.add_argument('--seed', type=int, default=0)
   p.add_argument('--load', default='', help='evaluate a saved run directory')
+  p.add_argument('--M', type=int, default=8,
+                 help='cosine coefficients in the macro code (8; 128 = lossless)')
   a = p.parse_args()
+  global M
+  M = a.M
   os.makedirs(a.out, exist_ok=True)
   from dreamerv3.paper1.wm import WM
   wm = WM(a.run)
@@ -435,14 +439,14 @@ def main():
       hist = []
     else:
       hist = J.fit(tr, a.steps, seed=a.seed)
-    res = dict(env=a.env, run=a.run, input=kind, args=vars(a), hist=hist,
+    res = dict(env=a.env, run=a.run, input=kind, args=vars(a), hist=hist, M=M,
                L=evaluate(a.env, J, te, P, (bs, ts, room[bs, ts]), roll, sd))
     name = f'{a.out}/stage2_{a.env}_{kind}_s{a.seed}'
     with open(name + '.json', 'w') as f:
       json.dump(res, f, indent=1)
     with open(name + '.pkl', 'wb') as f:
       pickle.dump(dict(params=wm.jax.tree.map(np.asarray, J.params),
-                       mean=mean, sd=sd, kind=kind), f)
+                       mean=mean, sd=sd, kind=kind, M=M), f)
     for L, r in res['L'].items():
       print(L, r['n'], json.dumps(r['probe']), json.dumps(
           {k: [round(x, 3) for x in v] for k, v in r['ratio'].items()}),
