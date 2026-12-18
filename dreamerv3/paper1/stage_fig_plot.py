@@ -29,7 +29,7 @@ def one(d, env, ex):
   Ls = [int(x) for x in z['lengths']]
   fig = plt.figure(figsize=(1.75 * (len(Ls) + 1) + 5.2, 1.75 * len(ROWS) + 0.9))
   gs = fig.add_gridspec(len(ROWS), len(Ls) + 3, wspace=0.04, hspace=0.06,
-                        width_ratios=[1] * (len(Ls) + 1) + [0.55, 3.0],
+                        width_ratios=[1] * (len(Ls) + 1) + [1.0, 3.0],
                         left=0.07, right=0.98, top=0.88, bottom=0.1)
   for i, (k, lab) in enumerate(ROWS):
     ax = fig.add_subplot(gs[i, 0])
