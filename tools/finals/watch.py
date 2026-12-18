@@ -110,13 +110,42 @@ def states(jobid):
   """row -> (state, elapsed seconds) for an array. Pending ranges are absent."""
   out = {}
   txt = sh(['sacct', '-j', str(jobid), '-n', '-P', '-X',
-            '--format=JobID,State,ElapsedRaw'])
+            '--format=JobID,State,ElapsedRaw,NodeList,JobIDRaw'])
   for line in txt.splitlines():
-    jid, state, el = line.split('|')
+    jid, state, el, node, raw = line.split('|')
     m = re.match(r'^\d+_(\d+)$', jid)
     if m:
-      out[int(m.group(1))] = (state.split()[0], int(el or 0))
+      out[int(m.group(1))] = (state.split()[0], int(el or 0), node, raw)
   return out
+
+
+BLACKHOLE_H = 24  # a node that hid its GPU is avoided this long
+
+
+def blackhole(state, el, raw):
+  """A job that died in seconds because the node gave it a GPU it cannot see
+  (saion-gpu23 on 12-18 killed 66 rows in 2h this way). Not the row's fault."""
+  if state != 'FAILED' or el > 300:
+    return False
+  for f in glob.glob(f'{WORK}/slurm_logs/*-{raw}.err'):
+    with open(f, errors='replace') as fh:
+      if 'No visible GPU devices' in fh.read():
+        return True
+  return False
+
+
+def bad_nodes():
+  d = load('bad_nodes.json', {})
+  return sorted(n for n, t in d.items()
+                if NOW.timestamp() - t < BLACKHOLE_H * 3600)
+
+
+def mark_bad(node):
+  d = load('bad_nodes.json', {})
+  if node and node not in bad_nodes():
+    log(f'BAD NODE {node}: GPU not visible; excluded for {BLACKHOLE_H}h')
+  d[node] = NOW.timestamp()
+  save('bad_nodes.json', d)
 
 
 def run_dir(row, aid, i):
@@ -159,12 +188,12 @@ def solved(d, goal):
   return mean >= 500 and sum(s > 0 for s in late) >= len(late) / 2, mean
 
 
-def resubmit(name, a, i, row, state, tries):
+def resubmit(name, a, i, row, state, tries, free=False):
   key = f'{row[3]}'
   t = tries.setdefault(key, dict(n=0, job=None, mem=a['mem']))
   if t.get('gave_up'):
     return
-  if t['n'] >= MAX_TRIES:
+  if t['n'] >= MAX_TRIES and not free:
     t['gave_up'] = True
     log(f'GAVE UP {name} row {i} {row[3]} {row[1]} after {t["n"]} tries ({state})')
     return
@@ -179,10 +208,13 @@ def resubmit(name, a, i, row, state, tries):
     return  # archived on purpose
   if d:
     env['RUN_DIR'] = d
+  bad = bad_nodes()
+  exc = [f'--exclude={",".join(bad)}'] if bad else []
   jid = act(['sbatch', '--parsable', '-J', 'mhz' if hz else f'fin-{name}',
              *PART[a['part']], f'--mem={t["mem"]}G', '-t', '2-00:00:00',
-             f'--array={i}', script], env)
-  t['n'] += 1
+             *exc, f'--array={i}', script], env)
+  if not free:
+    t['n'] += 1
   t['job'] = jid
   log(f'RESUBMIT {name} row {i} {row[3]} {row[1]} state={state} '
       f'try={t["n"]} mem={t["mem"]}G job={jid}')
@@ -193,11 +225,11 @@ def check_array(name, a, tries):
   st = states(a['id'])
   out = {}
   for i, row in enumerate(rows(a['params'])):
-    s, el = st.get(i, ('PENDING', 0))
+    s, el, node, raw = st.get(i, ('PENDING', 0, '', ''))
     jid = f'{a["id"]}_{i}'
     t = tries.get(row[3])
     if t and t.get('job') and t['job'] != 'DRY':  # a replacement job took over
-      s, el = states(t['job']).get(i, ('PENDING', 0))
+      s, el, node, raw = states(t['job']).get(i, ('PENDING', 0, '', ''))
       jid = f'{t["job"]}_{i}'
     if t and t.get('gave_up'):
       out[i] = 'dead'
@@ -216,7 +248,11 @@ def check_array(name, a, tries):
                                   '-r', '-o', '%i']).split().count(jid):
         out[i] = 'live'
         continue
-      resubmit(name, a, i, row, s, tries)
+      free = blackhole(s, el, raw)
+      if free:
+        mark_bad(node)
+      resubmit(name, a, i, row, s + (' (no GPU)' if free else ''), tries,
+               free)
       out[i] = 'live'
       continue
     out[i] = 'live'
@@ -238,8 +274,8 @@ def decide(hz, status):
   """Pick the manager horizon. Rule fixed on 2026-12-17, before the results:
   800 if it solves at least 3 more of its 8 runs (Maze S + M) than 100 does,
   otherwise 100."""
-  over = all(v != 'live' for v in status.values())
-  if not over and NOW < HZ_DEADLINE:
+  over = all(v == 'done' for v in status.values())
+  if not over and NOW < HZ_DEADLINE:  # a dead row waits for a person
     return None
   n = {100: 0, 800: 0}
   maze_m = {100: 0, 800: 0}
