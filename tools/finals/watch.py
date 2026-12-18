@@ -265,18 +265,19 @@ def submit_ours(dec, arrs):
   if h == 800:  # the older six tasks exist at horizon 100 only
     jobs.append(('old', 150, False))
   for what, nice, hold in jobs:
+    mem = 180 if what == 'mazelxl' else 128 if what == 'mazem' else 120
     name = f'ours_{what}'
     if name in arrs:
       continue
     params = f'{FROZEN}/sbatch/break_ours{h}_{what}.txt'
     cmd = ['sbatch', '--parsable', '-J', f'fin-{name}', *PART['a100'],
-           '--mem=120G', '-t', '2-00:00:00', f'--nice={nice}',
+           f'--mem={mem}G', '-t', '2-00:00:00', f'--nice={nice}',
            f'--array=0-{len(rows(params)) - 1}']
     if hold:
       cmd.append('--hold')
     aid = act(cmd + [f'{FROZEN}/sbatch/run_finals.sbatch'],
               dict(PARAMS=params))
-    register(name, aid, params, 120, 'a100')
+    register(name, aid, params, mem, 'a100')
     log(f'SUBMIT {name} (horizon {h}) array {aid}{" HELD" if hold else ""}')
   if not dec['maze_m_ok']:
     log('ALERT no seed of the chosen arm solved Maze M: our ant maze rows are '
