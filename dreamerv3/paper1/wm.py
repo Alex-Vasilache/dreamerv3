@@ -126,6 +126,14 @@ class WM:
       return {k: f32(v.pred()) for k, v in rec.items()
               if len(self.obs_space[k].shape) == 3}
 
+    def dec_mse(deter, stoch, target, key):
+      # mean squared pixel error of the decoder on one image key (0..1)
+      B = deter.shape[0]
+      dec_c = model.init_policy(B)[2]
+      _, _, rec = model.dec(dec_c, dict(deter=deter, stoch=stoch),
+                            jnp.zeros(B, bool), training=False, single=True)
+      return ((f32(rec[key].pred()) - target) ** 2).mean()
+
     def init(dummy):
       return model.init_policy(self.B)
 
@@ -137,6 +145,7 @@ class WM:
     self._imagine, self._initf = jitp(imagine), init
     self._filter = jitp(filt)
     self._decode = jitp(decode)
+    self._dec_mse = nj.pure(dec_mse)
     self._init = {}
     self.seed = 0
 
@@ -192,3 +201,43 @@ class WM:
                        self.jnp.asarray(z))
       out.append({k: np.asarray(v)[:batch - pad] for k, v in o.items()})
     return {k: np.concatenate([o[k] for o in out]) for k in out[0]}
+
+  def finetune_decoder(self, sample, key, steps, lr=1e-4, log=1000, val=None):
+    """Fine-tune ONLY the decoder (display use) on (deter, stoch, image) batches.
+
+    sample(i) -> (deter [B, D], stoch [B, S, C] probs, image [B, H, W, 3] 0..1).
+    val() -> same, scored every `log` steps. Returns the loss history."""
+    import time
+    jax, jnp = self.jax, self.jnp
+    dp = {k: v for k, v in self.state.items() if k.startswith('dec/')}
+    rest = {k: v for k, v in self.state.items() if not k.startswith('dec/')}
+    p = self._dec_mse
+    f = lambda dp, seed, h, z, x: p({**rest, **dp}, h, z, x, key, seed=seed)[1]
+    vg = jax.jit(jax.value_and_grad(f))
+    ev = jax.jit(f)
+    m = jax.tree.map(jnp.zeros_like, dp)
+    v = jax.tree.map(jnp.zeros_like, dp)
+
+    @jax.jit
+    def adam(dp, m, v, g, i):
+      m = jax.tree.map(lambda a, b: 0.9 * a + 0.1 * b, m, g)
+      v = jax.tree.map(lambda a, b: 0.999 * a + 0.001 * b * b, v, g)
+      c1, c2 = 1 - 0.9 ** i, 1 - 0.999 ** i
+      dp = jax.tree.map(lambda w, a, b: w - lr * (a / c1) / (
+          jnp.sqrt(b / c2) + 1e-8), dp, m, v)
+      return dp, m, v
+
+    hist, t0 = [], time.time()
+    for i in range(1, steps + 1):
+      h, z, x = (jnp.asarray(a, jnp.float32) for a in sample(i))
+      loss, g = vg(dp, self._seed(), h, z, x)
+      dp, m, v = adam(dp, m, v, g, i)
+      if i % log == 0 or i == steps:
+        row = dict(step=i, train=float(loss))
+        if val is not None:
+          row['val'] = float(np.mean([float(ev(dp, self._seed(), *(
+              jnp.asarray(a, jnp.float32) for a in b))) for b in val()]))
+        hist.append(row)
+        print('  decoder', row, f'{time.time() - t0:.0f}s', flush=True)
+    self.state = {**self.state, **dp}
+    return hist

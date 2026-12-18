@@ -30,7 +30,8 @@ from dreamerv3.paper1 import stage0, stage2  # noqa: E402
 def collect(wm, B, T, seed):
   from dreamerv3 import main as dmain
   envs = [dmain.make_env(wm.config, 1000 + seed * 100 + i) for i in range(B)]
-  key = [k for k, v in wm.obs_space.items() if len(v.shape) == 3][0]
+  keys = [k for k, v in wm.obs_space.items() if len(v.shape) == 3]
+  key = 'image' if 'image' in keys else keys[0]  # ant: overhead camera
   carry = wm.init(B)
   obs = [e.step({'action': e.act_space['action'].sample(), 'reset': True})
          for e in envs]
