@@ -228,6 +228,12 @@ class WM:
       return dp, m, v
 
     hist, t0 = [], time.time()
+    best, bdp = np.inf, dp
+    if val is not None:  # the untouched decoder is a candidate too
+      best = float(np.mean([float(ev(dp, self._seed(), *(
+          jnp.asarray(a, jnp.float32) for a in b))) for b in val()]))
+      hist.append(dict(step=0, val=best))
+      print('  decoder', hist[-1], flush=True)
     for i in range(1, steps + 1):
       h, z, x = (jnp.asarray(a, jnp.float32) for a in sample(i))
       loss, g = vg(dp, self._seed(), h, z, x)
@@ -237,7 +243,12 @@ class WM:
         if val is not None:
           row['val'] = float(np.mean([float(ev(dp, self._seed(), *(
               jnp.asarray(a, jnp.float32) for a in b))) for b in val()]))
+        if row.get('val', -1) < best:
+          best, bdp = row['val'], dp
         hist.append(row)
         print('  decoder', row, f'{time.time() - t0:.0f}s', flush=True)
+    if val is not None:  # keep the step with the best held-out score
+      dp = bdp
+      print('  decoder kept val', best, flush=True)
     self.state = {**self.state, **dp}
     return hist
