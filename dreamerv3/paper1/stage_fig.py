@@ -35,6 +35,7 @@ import numpy as np  # noqa: E402
 from dreamerv3.paper1 import stage2, stage2_images  # noqa: E402
 
 FIG_L = (1, 8, 32, 64, 128)
+CHAIN = (8, 16, 32, 64)  # one macro per link; totals 8, 24, 56, 120
 
 
 def load_jump(path, d):
@@ -60,6 +61,24 @@ def states(J, d, b, t, L):
   h, lg = J.predict(d['deter'][b, t], d['stoch'][b, t], acts,
                     np.asarray(L, np.int32))
   return h.astype(np.float32), stage2.softmax(lg).astype(np.float32)
+
+
+def chain(J, d, b, t):
+  """Macros of CHAIN lengths, each from the last jump's guess (z = argmax).
+  -> list of (total, h, z probabilities); and the single jumps of each total."""
+  h, z = d['deter'][b, t].astype(np.float32), d['stoch'][b, t]
+  T, out, single, tot = d['first'].shape[1], [], [], 0
+  for L in CHAIN:
+    s = t + tot
+    tt = np.minimum(s[:, None] + np.arange(J.maxL)[None], T - 1)
+    acts = d['avec'][b[:, None], tt] * (np.arange(J.maxL) < L)[None, :, None]
+    h, lg = J.predict(h, z, acts, np.full(len(b), L, np.int32))
+    tot += L
+    p = stage2.softmax(lg).astype(np.float32)
+    out.append((tot, h.astype(np.float32), p))
+    z = p.argmax(-1)
+    single.append(states(J, d, b, t, np.full(len(b), tot)))
+  return out, single
 
 
 def pairs(models, d, key, n, rng):
@@ -159,6 +178,23 @@ def main():
   res['before'], tiles0 = score('before')
   res['hist'] = wm.finetune_decoder(sample, key, a.steps, val=val)
   res['after'], tiles = score('after')
+  # second figure: a chain of macros through one episode vs one long jump
+  b, t = np.concatenate([ex, sc]).T
+  links, single = chain(J8, te, b, t)
+  res['chain'] = {}
+  for (tot, h, z), (hs, zs) in zip(links, single):
+    Xr = u(te['image'][b, t + tot])
+    mov = np.abs(Xr - u(te['image'][b, t])).max(-1) > 0.1
+    row = {}
+    for nm, (hh, zz) in (('chain', (h, z)), ('single', (hs, zs))):
+      img = wm.decode(hh, zz)[key]
+      e = ((img - Xr) ** 2).mean(-1)[len(ex):]
+      row[nm] = dict(all=float(e.mean()), moving=float(e[mov[len(ex):]].mean()))
+      tiles[f'{nm}chain_{tot}'] = (np.clip(img[:len(ex)], 0, 1) * 255).astype(
+          np.uint8)
+    tiles[f'truechain_{tot}'] = te['image'][b[:len(ex)], t[:len(ex)] + tot]
+    res['chain'][str(tot)] = row
+    print('chain', tot, json.dumps(row), flush=True)
   np.savez_compressed(f'{a.out}/fig_{a.env}.npz', lengths=np.array(FIG_L),
                       **tiles, **{f'wmdec_{k}': v for k, v in tiles0.items()
                                   if k.startswith('macro')})
